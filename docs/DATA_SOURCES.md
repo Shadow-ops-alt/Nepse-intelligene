@@ -240,7 +240,8 @@ is a local, single-user research tool, not a data-redistribution product.
 | Market summary | `GET /api/nots/market-summary/` | Works. Turnover, shares, transactions, scrips. | Free Edition only; not licensed |
 | Daily OHLC, recent | `GET /api/nots/market/history/security/{id}?startDate=&endDate=&size=500` | ~194 recent trading days returned. | Free Edition/recent charts only |
 | Daily OHLC, 5 years | Same endpoint | 2024 and 2023 windows returned zero rows. The endpoint appears to retain only the most recent ~9–12 months. | **FAIL** |
-| Index intraday | `POST /api/nots/graph/index/{id}` | 60-second points for roughly the current 30 minutes. Date query parameters ignored. | Usable for a live intraday chart only |
+| Index intraday | `POST /api/nots/graph/index/{id}` | Sparse 60-second points for the latest session; date query parameters ignored. Pre-open points are filtered out. | Usable for a live intraday chart only |
+| Company intraday graph | `POST /api/nots/market/graphdata/daily/{securityId}` | Sparse latest-session contract-rate points (roughly one every 1–7 minutes), no OHLC and no volume. | Free Edition intraday chart only; labelled UNVERIFIED |
 | Index daily history | `POST /api/nots/market/graphdata/daily/{id}` | Returned an empty array during the probe. | **FAIL** |
 | Floorsheet, current day | `POST /api/nots/nepse-data/floorsheet` | Works for the current day. | Usable for live/current-day analytics only |
 | Floorsheet, historical | Same endpoint with `businessDate=` | Parameter ignored; always returned the current day’s trades. | **FAIL** |

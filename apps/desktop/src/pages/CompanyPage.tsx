@@ -336,7 +336,7 @@ export function CompanyPage({
               subtitle={
                 timeframe === "1D"
                   ? `${candles[0]?.timestamp.slice(0, 10)} → ${last?.timestamp.slice(0, 10)} · ${candles.length.toLocaleString()} sessions`
-                  : `Live session ${nptDate(new Date().toISOString()) ?? ""} · sampled while the app is open`
+                  : `Live session ${nptDate(new Date().toISOString()) ?? ""} · NEPSE latest-session graph + live samples`
               }
               action={
                 <Segmented
@@ -365,9 +365,11 @@ export function CompanyPage({
                 ) : (
                   <div className="row" style={{ gap: 14 }}>
                     <span>
-                      Sampled from the live feed while the app is open.
-                      Intraday history before the chart opened is not available;
-                      end-of-day history is under 1D.
+                      Latest-session points come from NEPSE's own graph endpoint
+                      (unofficial, unverified). They are sparse contract-rate
+                      observations, not a full trade tape: many bars share one
+                      price and volume is not published. Newer samples are added
+                      while the chart is open; end-of-day history is under 1D.
                     </span>
                   </div>
                 )

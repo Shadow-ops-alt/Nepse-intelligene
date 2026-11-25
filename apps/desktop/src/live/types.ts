@@ -1,4 +1,5 @@
 /** Shapes returned by the local API's unofficial live endpoints. */
+import type { IntradayBar } from "@stock/analytics";
 
 export interface LiveStatus {
   enabled: boolean;
@@ -55,6 +56,30 @@ export interface LiveDepth {
   symbol: string;
   bids: Array<{ price: number; quantity: number; orders?: number }>;
   asks: Array<{ price: number; quantity: number; orders?: number }>;
+  lastError: string | null;
+}
+
+export interface LiveIntradaySeries {
+  timeframe: string;
+  bars: IntradayBar[];
+}
+
+/**
+ * The latest-session series from nepalstock.com's graph endpoint. It is a
+ * sparse set of contract-rate observations, not a complete trade tape: most
+ * bars have open = high = low = close and volume is unpublished.
+ */
+export interface LiveIntraday {
+  enabled: boolean;
+  kind: "equity" | "index";
+  symbol: string;
+  session: string | null;
+  asOf: string | null;
+  fetchedAt: string | null;
+  points: number;
+  series: LiveIntradaySeries[];
+  source: string;
+  disclaimer: string;
   lastError: string | null;
 }
 

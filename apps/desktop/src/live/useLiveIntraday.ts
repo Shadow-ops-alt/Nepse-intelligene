@@ -16,6 +16,7 @@ import {
 import {
   minutesFor,
   type ChartTimeframe,
+  type LiveIntraday,
   type LiveMarket,
   type LiveQuote,
   type LiveStatus,
@@ -24,6 +25,11 @@ import {
 
 const OPEN_POLL_MS = 5_000;
 const CLOSED_POLL_MS = 30_000;
+
+/** The API labels intervals `2min`; the chart uses `2m`. */
+function apiTimeframe(timeframe: ChartTimeframe): string {
+  return timeframe === "1h" ? "1h" : timeframe.replace(/m$/, "min");
+}
 
 export interface LiveDisplayQuote {
   ltp: number;
@@ -41,6 +47,10 @@ export interface LiveIntradayState {
   asOf: string | null;
   sessionStart: string | null;
   loading: boolean;
+  /** Latest-session points returned by the NEPSE graph endpoint. */
+  graphPoints: number;
+  /** True when the chart is showing the fetched session series. */
+  usingGraph: boolean;
 }
 
 export function useLiveIntraday(
@@ -59,6 +69,12 @@ export function useLiveIntraday(
   const [asOf, setAsOf] = useState<string | null>(null);
   const [loading, setLoading] = useState(active);
   const [version, setVersion] = useState(0);
+  const [graph, setGraph] = useState<{
+    symbol: string;
+    timeframe: ChartTimeframe;
+    bars: IntradayBar[];
+    points: number;
+  } | null>(null);
 
   const open = marketOpen === true;
   const interval = open ? OPEN_POLL_MS : CLOSED_POLL_MS;
@@ -174,17 +190,88 @@ export function useLiveIntraday(
     };
   }, [active, key, source, interval]);
 
-  const bars = useMemo(
+  // NEPSE's own latest-session graph. Polling the live market only records a
+  // sample when a new trade timestamp appears, so the chart used to start when
+  // it was opened. This fetches the session series the exchange publishes and
+  // appends newer live samples on top of it.
+  useEffect(() => {
+    if (!active || !key) {
+      setGraph(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: number | undefined;
+
+    const schedule = () => {
+      if (!cancelled) {
+        timer = window.setTimeout(load, open ? 30_000 : 5 * 60_000);
+      }
+    };
+
+    const load = async () => {
+      if (document.visibilityState === "visible") {
+        try {
+          const kind = source === "index" ? "index" : "equity";
+          const data = await api<LiveIntraday>(
+            `/api/live/intraday?symbol=${encodeURIComponent(key)}&kind=${kind}`,
+          );
+          const series = data.enabled
+            ? data.series.find(
+                (item) => item.timeframe === apiTimeframe(timeframe),
+              )
+            : undefined;
+          if (!cancelled && series) {
+            setGraph({
+              symbol: key,
+              timeframe,
+              bars: series.bars,
+              points: data.points,
+            });
+          }
+        } catch {
+          // The sampled live bars remain usable; no need to replace the
+          // existing series for a transient upstream failure.
+        }
+      }
+      schedule();
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [active, key, source, timeframe, open]);
+
+  const sampled = useMemo(
     () => (active && key && minutes !== null ? getSessionBars(key, minutes) : []),
     // `version` intentionally refreshes the memo after each poll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [active, key, minutes, version],
   );
 
+  const currentGraph =
+    graph && graph.symbol === key && graph.timeframe === timeframe ? graph : null;
+
+  const bars = useMemo(() => {
+    const remote = currentGraph?.bars ?? [];
+    if (remote.length === 0) return sampled;
+    const lastRemote = Date.parse(remote.at(-1)!.timestamp);
+    if (!Number.isFinite(lastRemote)) return sampled;
+    // Remote buckets win; only samples newer than the last published point
+    // are appended, so the same minute is never drawn twice.
+    return [
+      ...remote,
+      ...sampled.filter((bar) => Date.parse(bar.timestamp) > lastRemote),
+    ];
+  }, [sampled, currentGraph]);
+
   const sessionStart = useMemo(
-    () => (key ? getSessionStart(key) : null),
+    () =>
+      currentGraph?.bars[0]?.timestamp ??
+      (key ? getSessionStart(key) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key, version],
+    [key, version, currentGraph],
   );
 
   return {
@@ -196,5 +283,7 @@ export function useLiveIntraday(
     asOf,
     sessionStart,
     loading,
+    graphPoints: currentGraph?.points ?? 0,
+    usingGraph: (currentGraph?.bars.length ?? 0) > 0,
   };
 }

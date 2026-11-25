@@ -85,12 +85,15 @@ export interface LiveDepthResponse {
   lastError: string | null;
 }
 
-/** Intraday intervals the NEPSE graph endpoint supports, in minutes. */
-export const INTRADAY_GRAPH_INTERVALS = [1, 5, 15, 30, 60] as const;
+/** Intraday intervals the chart offers, in minutes. */
+export const INTRADAY_GRAPH_INTERVALS = [1, 2, 3, 5, 10, 15, 30, 60] as const;
 
 const INTRADAY_TIMEFRAME: Record<number, string> = {
   1: "1min",
+  2: "2min",
+  3: "3min",
   5: "5min",
+  10: "10min",
   15: "15min",
   30: "30min",
   60: "1h",
@@ -430,7 +433,15 @@ export function createLiveService(options: LiveServiceOptions = {}): LiveService
         });
       }
     }
-    return samples;
+    // The endpoint can include a pre-open indicative point (before 11:00 NPT).
+    // The intraday chart is the regular session only: 11:00-15:00 NPT.
+    return samples.filter((sample) => {
+      const ms = Date.parse(sample.timestamp);
+      if (!Number.isFinite(ms)) return false;
+      const npt = new Date(ms + (5 * 60 + 45) * 60_000);
+      const minutes = npt.getUTCHours() * 60 + npt.getUTCMinutes();
+      return minutes >= 11 * 60 && minutes <= 15 * 60;
+    });
   }
 
   function intradayValue(

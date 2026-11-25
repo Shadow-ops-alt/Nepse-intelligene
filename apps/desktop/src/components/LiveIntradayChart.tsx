@@ -646,7 +646,7 @@ export function LiveIntradayChart({
     state.error ??
     (state.marketOpen === false
       ? "NEPSE trades Sunday–Thursday, 11:00–15:00 NPT. This chart records bars only while the app is open."
-      : "Bars start when this chart opens. Intraday history before that is not available.");
+      : "The exchange has not published any latest-session points yet. Bars are also recorded while this chart is open.");
 
   const liveTone =
     state.marketOpen === true ? "good" : state.marketOpen === false ? "neutral" : "warn";
@@ -677,7 +677,11 @@ export function LiveIntradayChart({
         {state.sessionStart && (
           <span className="legend-item">session from {clock(state.sessionStart)}</span>
         )}
-        <span className="muted tiny">sampled {timeframe} bars</span>
+        <span className="muted tiny">
+          {state.usingGraph
+            ? `NEPSE session graph · ${state.graphPoints} points + live samples`
+            : `sampled ${timeframe} bars`}
+        </span>
       </div>
 
       {state.error && (

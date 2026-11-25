@@ -406,7 +406,7 @@ export function MarketPage({
               ? indexHistory.length > 1
                 ? `${indexHistory[0]?.timestamp.slice(0, 10)} → ${indexHistory.at(-1)?.timestamp.slice(0, 10)} · ${indexHistory.length.toLocaleString()} sessions · end-of-day`
                 : "end-of-day index history"
-              : `Live session ${nptDate(new Date().toISOString()) ?? ""} · sampled while the app is open`
+              : `Live session ${nptDate(new Date().toISOString()) ?? ""} · NEPSE latest-session graph + live samples`
           }
           action={
             <div className="row" style={{ gap: 8 }}>
@@ -434,9 +434,11 @@ export function MarketPage({
             ) : (
               <div className="row" style={{ gap: 14 }}>
                 <span>
-                  Sampled from the live feed while the app is open.
-                  Intraday history before the chart opened is not available;
-                  end-of-day history is under 1D.
+                  Latest-session points come from NEPSE's own graph endpoint
+                  (unofficial, unverified). They are sparse contract-rate
+                  observations, not a full trade tape: volume is not published.
+                  Newer samples are added while the chart is open; end-of-day
+                  history is under 1D.
                 </span>
               </div>
             )
