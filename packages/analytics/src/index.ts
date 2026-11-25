@@ -4,6 +4,7 @@ export * from "./quant";
 export * from "./fees";
 export * from "./technicals";
 export * from "./intraday";
+export * from "./provisional";
 export * from "./xirr";
 export * from "./adjust";
 export * from "./backtest";

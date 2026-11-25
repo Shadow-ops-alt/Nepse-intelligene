@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   logReturns,
+  mergeLiveDaily,
   monthlyReturns,
   quantProfile,
   relativeRisk,
@@ -45,6 +46,7 @@ import {
 import { LiveIntradayChart } from "../components/LiveIntradayChart";
 import { PatternGuide } from "../components/PatternGuide";
 import { TIMEFRAME_OPTIONS, type ChartTimeframe } from "../live/types";
+import { useLiveDailyCandle } from "../live/useLiveDailyCandle";
 import { Icon } from "../components/icons";
 import { CompanyDetail } from "../fundamentals/CompanyDetail";
 import { nptDate } from "../lib";
@@ -100,6 +102,14 @@ export function CompanyPage({
   const company = companies.find((item) => item.symbol === symbol);
   const inWatchlist = (watchState.data?.symbols ?? []).includes(symbol);
   const provenance = candlesState.data?.provenance ?? null;
+
+  // The end-of-day store closes only after the session, so append today's
+  // live numbers as a provisional candle. It is display-only and unverified.
+  const liveDaily = useLiveDailyCandle(symbol);
+  const daily = useMemo(
+    () => mergeLiveDaily(candles, liveDaily.bar),
+    [candles, liveDaily.bar],
+  );
 
   const profile = useMemo(
     () => (candles.length >= 2 ? quantProfile(candles) : null),
@@ -268,6 +278,8 @@ export function CompanyPage({
               This series is older than its freshness window (last session{" "}
               {last?.timestamp.slice(0, 10)}). Treat the close as historical,
               not current — the scrip may be suspended, merged or illiquid.
+              {daily.provisional &&
+                " The live feed is shown as a provisional bar in the 1D chart."}
             </Notice>
           )}
 
@@ -335,7 +347,9 @@ export function CompanyPage({
               title="Price"
               subtitle={
                 timeframe === "1D"
-                  ? `${candles[0]?.timestamp.slice(0, 10)} → ${last?.timestamp.slice(0, 10)} · ${candles.length.toLocaleString()} sessions`
+                  ? daily.provisional
+                    ? `${candles[0]?.timestamp.slice(0, 10)} → ${daily.provisional.timestamp.slice(0, 10)} · ${daily.candles.length.toLocaleString()} sessions · last bar live`
+                    : `${candles[0]?.timestamp.slice(0, 10)} → ${last?.timestamp.slice(0, 10)} · ${candles.length.toLocaleString()} sessions`
                   : `Live session ${nptDate(new Date().toISOString()) ?? ""} · NEPSE latest-session graph + live samples`
               }
               action={
@@ -353,6 +367,14 @@ export function CompanyPage({
                     {provenance && (
                       <span>
                         fetched {provenance.fetchedAt.slice(0, 16).replace("T", " ")}
+                      </span>
+                    )}
+                    {daily.provisional && (
+                      <span>
+                        {nptDate(daily.provisional.timestamp)} is a provisional
+                        bar from the unofficial live feed: unverified and not
+                        stored. End-of-day history ends{" "}
+                        {last?.timestamp.slice(0, 10)}.
                       </span>
                     )}
                     {unadjusted && (
@@ -377,7 +399,7 @@ export function CompanyPage({
             >
               {timeframe === "1D" ? (
                 <PriceChart
-                  candles={candles}
+                  candles={daily.candles}
                   size="tall"
                   defaultRange="1Y"
                   defaultOverlays={COMPANY_OVERLAYS}
