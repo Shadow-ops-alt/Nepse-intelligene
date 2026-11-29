@@ -444,7 +444,9 @@ export type DivergenceType =
   | "regular-bullish"
   | "regular-bearish"
   | "hidden-bullish"
-  | "hidden-bearish";
+  | "hidden-bearish"
+  | "exaggerated-bullish"
+  | "exaggerated-bearish";
 
 export interface Divergence {
   type: DivergenceType;
@@ -454,6 +456,26 @@ export interface Divergence {
   toIndex: number;
 }
 
+export interface DivergenceOptions {
+  /**
+   * An oscillator move at least this many times the median swing amplitude,
+   * combined with a price extreme that barely changed, is labelled
+   * "exaggerated" rather than "regular".
+   */
+  exaggeratedFactor?: number;
+  /** Maximum fractional price change (0.02 = 2%) for a marginal new extreme. */
+  exaggeratedPriceMove?: number;
+}
+
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[middle - 1]! + sorted[middle]!) / 2
+    : sorted[middle]!;
+}
+
 /**
  * Price/oscillator divergence on consecutive fractal swings of price. The
  * oscillator is sampled at the price swing indexes (it must be aligned to the
@@ -461,6 +483,8 @@ export interface Divergence {
  * oscillator = regular bullish; higher price low + lower oscillator = hidden
  * bullish. Consecutive swing highs: higher price high + lower oscillator =
  * regular bearish; lower price high + higher oscillator = hidden bearish.
+ * A regular divergence whose price extreme barely moved while the oscillator
+ * swung far more than its usual swing is labelled "exaggerated".
  * Pairs more than `maxGap` sessions apart, or with a null oscillator value at
  * either end, are skipped. Sorted by toIndex.
  */
@@ -470,11 +494,29 @@ export function divergences(
   left = 3,
   right = 3,
   maxGap = 60,
+  options: DivergenceOptions = {},
 ): Divergence[] {
+  const exaggeratedFactor = options.exaggeratedFactor ?? 1.5;
+  const exaggeratedPriceMove = options.exaggeratedPriceMove ?? 0.02;
   const swings = swingPoints(candles, left, right);
   const out: Divergence[] = [];
   let previousLow: SwingPoint | null = null;
   let previousHigh: SwingPoint | null = null;
+
+  // Median absolute oscillator change between consecutive same-type swings.
+  const amplitudes: number[] = [];
+  let priorLowForAmplitude: SwingPoint | null = null;
+  let priorHighForAmplitude: SwingPoint | null = null;
+  for (const swing of swings) {
+    const prior = swing.type === "low" ? priorLowForAmplitude : priorHighForAmplitude;
+    if (swing.type === "low") priorLowForAmplitude = swing;
+    else priorHighForAmplitude = swing;
+    if (!prior) continue;
+    const a = oscillator[prior.index];
+    const b = oscillator[swing.index];
+    if (isNum(a) && isNum(b)) amplitudes.push(Math.abs(b - a));
+  }
+  const typicalAmplitude = median(amplitudes);
 
   for (const swing of swings) {
     const prior: SwingPoint | null = swing.type === "low" ? previousLow : previousHigh;
@@ -485,13 +527,27 @@ export function divergences(
     const b = oscillator[swing.index];
     if (!isNum(a) || !isNum(b)) continue;
 
+    const priceMove =
+      prior.price === 0 ? 0 : Math.abs(swing.price - prior.price) / Math.abs(prior.price);
+    const oscillatorMove = Math.abs(b - a);
+    const exaggerated =
+      typicalAmplitude > 0 &&
+      oscillatorMove >= typicalAmplitude * exaggeratedFactor &&
+      priceMove <= exaggeratedPriceMove;
+
     let type: DivergenceType | null = null;
     if (swing.type === "low") {
-      if (swing.price < prior.price && b > a) type = "regular-bullish";
-      else if (swing.price > prior.price && b < a) type = "hidden-bullish";
+      if (swing.price < prior.price && b > a) {
+        type = exaggerated ? "exaggerated-bullish" : "regular-bullish";
+      } else if (swing.price > prior.price && b < a) {
+        type = "hidden-bullish";
+      }
     } else {
-      if (swing.price > prior.price && b < a) type = "regular-bearish";
-      else if (swing.price < prior.price && b > a) type = "hidden-bearish";
+      if (swing.price > prior.price && b < a) {
+        type = exaggerated ? "exaggerated-bearish" : "regular-bearish";
+      } else if (swing.price < prior.price && b > a) {
+        type = "hidden-bearish";
+      }
     }
     if (type) out.push({ type, fromIndex: prior.index, toIndex: swing.index });
   }
@@ -919,6 +975,8 @@ const DIVERGENCE_LABELS: Record<DivergenceType, string> = {
   "regular-bearish": "Regular bearish RSI divergence",
   "hidden-bullish": "Hidden bullish RSI divergence",
   "hidden-bearish": "Hidden bearish RSI divergence",
+  "exaggerated-bullish": "Exaggerated bullish RSI divergence",
+  "exaggerated-bearish": "Exaggerated bearish RSI divergence",
 };
 
 /**

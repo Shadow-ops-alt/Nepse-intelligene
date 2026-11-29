@@ -69,12 +69,16 @@ configured.
 ## Automatic updates
 
 The packaged app never asks the client to run a command or import CSV files.
-On launch and every six hours while the window is open, it runs the same
-pipeline as `pnpm personal:update`: download the public archive over HTTPS
-(no git required), fetch the public web datasets, validate every row, and
-import new end-of-day sessions into the local database. Watchlists, portfolios
-and notes are never touched. Imported rows stay `UNVERIFIED`, and the raw
-archive and web snapshots are kept under `data/source/`.
+On launch and after the NEPSE close (15:10 NPT), with post-close retries until
+the session is published, it runs the same pipeline as `pnpm personal:update`:
+download the public archive over HTTPS (no git required), fetch the public web
+datasets, validate every row, and import new end-of-day sessions into the local
+database. A packaged install registers a login item and starts in the tray, so
+closing the window does not stop the schedule. Before each import it writes a
+consistent `pre-refresh-*.db` backup (newest five kept) and quarantines
+impossible candle rows to `reports/quarantine-*.csv`. Watchlists, portfolios and
+notes are never touched. Imported rows stay `UNVERIFIED`, and the raw archive
+and web snapshots are kept under `data/source/`.
 
 - Updates run only while the app is open. They stop when it closes and resume
   on the next launch.

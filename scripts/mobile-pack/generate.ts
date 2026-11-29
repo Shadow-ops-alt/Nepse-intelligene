@@ -604,6 +604,11 @@ async function main(): Promise<void> {
     name: "NEPSE Terminal mobile data pack",
     format: 1,
     version: options.version,
+    // The data build changes with the latest session even when the app version
+    // does not; the Android updater compares this before the version.
+    build: latestSession
+      ? `${options.version}+${latestSession}`
+      : options.version,
     generatedAt: new Date().toISOString(),
     years: options.years,
     from,

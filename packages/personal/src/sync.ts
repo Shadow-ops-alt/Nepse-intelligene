@@ -20,9 +20,10 @@ import {
   type SectorPerformance,
 } from "@stock/core";
 import type { PersonalStore } from "@stock/store";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { floorsheetDates, fundamentalSymbols } from "./web/bulk";
+import { isExpectedTradingWeekday } from "./calendar";
 
 export interface SyncOptions {
   provider: MarketDataProvider;
@@ -38,6 +39,8 @@ export interface SyncOptions {
   dryRun?: boolean;
   /** Relative file names that were present, for the import audit. */
   files?: string[];
+  /** Write rejected candle rows to this CSV when set. */
+  quarantinePath?: string;
   onProgress?: (message: string) => void;
 }
 
@@ -59,6 +62,10 @@ export interface SyncResult {
   failedSymbols: string[];
   warnings: string[];
   gaps: string[];
+  /** Candle rows rejected by the import guard. */
+  quarantinedCandles: number;
+  /** Set when a quarantine report was written. */
+  quarantinePath: string | null;
 }
 
 function message(error: unknown): string {
@@ -148,18 +155,8 @@ function rethrowIfFatal(error: unknown): void {
   }
 }
 
-/** NEPSE moved from Sunday–Thursday to Monday–Friday on 2026-04-10. */
-const WEEKDAY_CALENDAR_SWITCH = "2026-04-10";
 const MAX_GAP_MESSAGES_PER_SYMBOL = 3;
 const MAX_GAP_MESSAGES = 200;
-
-function isExpectedTradingWeekday(date: Date): boolean {
-  const day = date.getUTCDay();
-  const iso = date.toISOString().slice(0, 10);
-  return iso >= WEEKDAY_CALENDAR_SWITCH
-    ? day >= 1 && day <= 5
-    : day >= 0 && day <= 4;
-}
 
 function missingTradingDays(previous: string, next: string): number {
   const start = new Date(`${previous}T00:00:00Z`);
@@ -211,6 +208,105 @@ function detectGaps(
   return { messages, total };
 }
 
+export interface QuarantineEntry {
+  symbol: string;
+  kind: "equity" | "index";
+  reason: string;
+  candle: Candle;
+}
+
+/**
+ * A row is rejected when it cannot be a real NEPSE session: a future date, a
+ * non-positive/non-finite price, a negative volume, or an OHLC invariant that
+ * no market move can satisfy. A duplicate session date keeps the first row and
+ * quarantines the rest. Weekend/holiday sessions are NOT rejected: the archive
+ * may contain a legitimate special session, and the calendar is not a holiday
+ * feed.
+ */
+function candleRejection(candle: Candle, to: string): string | null {
+  const date = candle.timestamp.slice(0, 10);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    Number.isNaN(Date.parse(candle.timestamp))
+  ) {
+    return "invalid timestamp";
+  }
+  if (date > to) return "future-dated session";
+  const prices = [candle.open, candle.high, candle.low, candle.close];
+  if (prices.some((value) => !Number.isFinite(value) || value <= 0)) {
+    return "non-positive or non-finite price";
+  }
+  if (!Number.isFinite(candle.volume) || candle.volume < 0) {
+    return "negative or non-finite volume";
+  }
+  if (candle.high < candle.low) return "high below low";
+  if (candle.high < Math.max(candle.open, candle.close)) {
+    return "high below open/close";
+  }
+  if (candle.low > Math.min(candle.open, candle.close)) {
+    return "low above open/close";
+  }
+  return null;
+}
+
+export function quarantineCandles(
+  symbol: string,
+  kind: "equity" | "index",
+  candles: readonly Candle[],
+  to: string,
+  rejected: QuarantineEntry[],
+): Candle[] {
+  const seen = new Set<string>();
+  const valid: Candle[] = [];
+  for (const candle of candles) {
+    const date = candle.timestamp.slice(0, 10);
+    const reason =
+      candleRejection(candle, to) ??
+      (seen.has(date) ? "duplicate session date" : null);
+    if (reason) {
+      rejected.push({ symbol, kind, reason, candle });
+      continue;
+    }
+    seen.add(date);
+    valid.push(candle);
+  }
+  return valid;
+}
+
+function csvCell(value: unknown): string {
+  const text = String(value ?? "");
+  return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+function writeQuarantine(
+  path: string,
+  entries: readonly QuarantineEntry[],
+): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const lines = [
+    "symbol,kind,date,reason,timestamp,open,high,low,close,volume",
+  ];
+  for (const entry of entries) {
+    lines.push(
+      [
+        entry.symbol,
+        entry.kind,
+        entry.candle.timestamp.slice(0, 10),
+        entry.reason,
+        entry.candle.timestamp,
+        entry.candle.open,
+        entry.candle.high,
+        entry.candle.low,
+        entry.candle.close,
+        entry.candle.volume,
+      ]
+        .map(csvCell)
+        .join(","),
+    );
+  }
+  writeFileSync(path, `${lines.join("\n")}\n`, "utf8");
+}
+
 /**
  * Pull the free-source provider into the local store, one provider namespace
  * at a time.
@@ -235,6 +331,7 @@ export async function syncPersonalData(
   const failedSymbols: string[] = [];
   const gaps: string[] = [];
   let gapTotal = 0;
+  const rejected: QuarantineEntry[] = [];
 
   const recordGaps = (symbol: string, candles: Candle[]): void => {
     const detected = detectGaps(symbol, candles);
@@ -320,7 +417,6 @@ export async function syncPersonalData(
         equityEnvelopes.push({ symbol, envelope });
         candleRows += envelope.data.length;
         equitySeries += 1;
-        recordGaps(symbol, envelope.data);
         options.onProgress?.(`equity ${symbol}: ${envelope.data.length} candles`);
       } catch (error) {
         rethrowIfFatal(error);
@@ -349,7 +445,6 @@ export async function syncPersonalData(
         if (envelope.data.length === 0) continue;
         indexCandles.push(envelope);
         candleRows += envelope.data.length;
-        if (symbol === indexSymbol) recordGaps(symbol, envelope.data);
         options.onProgress?.(`index ${symbol}: ${envelope.data.length} candles`);
       } catch (error) {
         rethrowIfFatal(error);
@@ -357,6 +452,48 @@ export async function syncPersonalData(
           warnings.push(`index history ${symbol} unavailable: ${message(error)}`);
         }
       }
+    }
+
+    // Quarantine impossible rows before anything is written. The raw source
+    // files stay untouched; only the imported copy is filtered.
+    const filteredEquity = equityEnvelopes.map((entry) => {
+      const data = quarantineCandles(
+        entry.symbol,
+        "equity",
+        entry.envelope.data,
+        options.to,
+        rejected,
+      );
+      candleRows -= entry.envelope.data.length - data.length;
+      recordGaps(entry.symbol, data);
+      return { symbol: entry.symbol, envelope: { ...entry.envelope, data } };
+    });
+    equityEnvelopes.length = 0;
+    equityEnvelopes.push(...filteredEquity);
+
+    const filteredIndices = indexCandles.map((envelope) => {
+      const symbol = envelope.data[0]?.symbol ?? "INDEX";
+      const data = quarantineCandles(
+        symbol,
+        "index",
+        envelope.data,
+        options.to,
+        rejected,
+      );
+      candleRows -= envelope.data.length - data.length;
+      if (symbol === indexSymbol) recordGaps(symbol, data);
+      return { ...envelope, data };
+    });
+    indexCandles.length = 0;
+    indexCandles.push(...filteredIndices);
+
+    if (rejected.length > 0) {
+      if (options.quarantinePath) {
+        writeQuarantine(options.quarantinePath, rejected);
+      }
+      warnings.push(
+        `${rejected.length} candle row${rejected.length === 1 ? "" : "s"} quarantined${options.quarantinePath ? `; see ${options.quarantinePath}` : ""}`,
+      );
     }
 
     try {
@@ -577,6 +714,8 @@ export async function syncPersonalData(
       failedSymbols,
       warnings,
       gaps,
+      quarantinedCandles: rejected.length,
+      quarantinePath: rejected.length > 0 ? options.quarantinePath ?? null : null,
     };
   } catch (error) {
     if (runId !== null) {

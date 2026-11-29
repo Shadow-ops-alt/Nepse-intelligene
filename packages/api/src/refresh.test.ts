@@ -285,4 +285,73 @@ describe("createAutoRefresh", () => {
     handle.stop();
     expect(handle.status().nextCheckAt).toBeNull();
   });
+
+  it("in market mode schedules the 15:10 NPT close after current data", async () => {
+    const dataDir = temporary();
+    const handle = createAutoRefresh(
+      options(
+        dataDir,
+        async () =>
+          refreshResult({
+            finishedAt: "2026-11-20T09:01:00.000Z",
+            latestSession: "2026-11-19",
+          }),
+        {
+          scheduleMode: "market",
+          now: () => new Date("2026-11-20T09:00:00.000Z"),
+        },
+      ),
+    );
+
+    await handle.runNow("manual");
+    const status = handle.status();
+    expect(status.scheduleMode).toBe("market");
+    expect(status.latestSession).toBe("2026-11-19");
+    // Friday 15:10 NPT = 09:25 UTC.
+    expect(status.nextCheckAt).toBe("2026-11-20T09:25:00.000Z");
+  });
+
+  it("in market mode retries the next slot while the session is still stale", async () => {
+    const dataDir = temporary();
+    const handle = createAutoRefresh(
+      options(
+        dataDir,
+        async () =>
+          refreshResult({
+            finishedAt: "2026-11-20T10:00:00.000Z",
+            latestSession: "2026-11-19",
+          }),
+        {
+          scheduleMode: "market",
+          now: () => new Date("2026-11-20T10:00:00.000Z"),
+        },
+      ),
+    );
+
+    await handle.runNow("manual");
+    // After 15:10 NPT with Thursday data, retry at 16:30 NPT = 10:45 UTC.
+    expect(handle.status().nextCheckAt).toBe("2026-11-20T10:45:00.000Z");
+  });
+
+  it("in market mode moves to the next trading day once today's session is in", async () => {
+    const dataDir = temporary();
+    const handle = createAutoRefresh(
+      options(
+        dataDir,
+        async () =>
+          refreshResult({
+            finishedAt: "2026-11-20T10:00:00.000Z",
+            latestSession: "2026-11-20",
+          }),
+        {
+          scheduleMode: "market",
+          now: () => new Date("2026-11-20T10:00:00.000Z"),
+        },
+      ),
+    );
+
+    await handle.runNow("manual");
+    // Friday's session is current; the next close is Monday 15:10 NPT.
+    expect(handle.status().nextCheckAt).toBe("2026-11-23T09:25:00.000Z");
+  });
 });

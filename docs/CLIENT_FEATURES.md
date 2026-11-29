@@ -31,7 +31,7 @@ Legend: ✅ done · 🟡 partial (works, with a stated data limit) · ⛔ blocke
 | Trend line area (support, resistance) | ✅ | Chart → Auto analysis → Auto trendlines | Rising support / falling resistance from the last two swing pivots; broken lines dashed. Manual trend lines via drawing tools. |
 | Swing high / swing low | ✅ | Chart → Auto analysis | 5/5 fractal pivots. |
 | Market structure (BOS, CHoCH, fractals) | ✅ | Chart → Auto analysis; Signals | Close through the last confirmed swing; first break in a trend is BOS, a break against it is CHoCH. |
-| Divergence signals | ✅ | Chart → Auto analysis; Signals | Regular and hidden RSI divergences. |
+| Divergence signals | ✅ | Chart → Auto analysis; Signals | Regular, hidden and exaggerated divergence on RSI and 13 other oscillators (see Advanced analysis below). |
 | Supply & demand zones | ✅ | Chart → Auto analysis | Tight base followed by a ≥1.5×ATR impulse; fresh vs tested. |
 | Volume breakout | ✅ | Screener preset, Signals, alert rule | Close above the prior 20-session high on ≥1.5× average volume. |
 | Company breakout and volume | ✅ | Screener (breakout, volume spike, 3-day volume) | |
@@ -104,10 +104,37 @@ Legend: ✅ done · 🟡 partial (works, with a stated data limit) · ⛔ blocke
 |---|---|---|---|
 | Share calculator | ✅ | Calculator | Buy cost, sell proceeds with CGT, breakeven, WACC, bonus/right adjusted price, dividend yield and tax. Rates editable; confirm current SEBON/broker rates before relying on them. |
 
+## Advanced analysis
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Extended indicator library | ✅ | Chart → Indicators | Adds VWAP, Keltner, Donchian, CCI, MFI, Williams %R, Awesome Oscillator, momentum, ROC, Chaikin MF, RVI, Stoch RSI, Stochastic, relative volume and Fibonacci levels to the existing MA/EMA/RSI/MACD/Bollinger/ATR/OBV/Ichimoku/PSAR/Supertrend/ADX set. |
+| Multi-indicator divergence | ✅ | Chart → Auto analysis → Divergence | Regular, hidden and exaggerated divergence on RSI, MACD, MACD histogram, Stochastic, Stoch RSI, CCI, MFI, Williams %R, Awesome Oscillator, momentum, ROC, CMF, RVI and OBV. |
+| Chart pattern recognition | ✅ | Company → Chart patterns; Chart → Auto analysis → Chart patterns | Double/triple top and bottom, head and shoulders (and inverse), ascending/descending/symmetrical triangle, rising/falling wedge, broadening, bull/bear flag and pennant, cup and handle (and inverse), rounding top/bottom — fitted to confirmed fractal pivots with neckline, measured move, status and confidence. |
+| SMC / ICT structure | ✅ | Company → Smart money; Chart → Auto analysis → SMC / ICT | Order blocks, fair-value gaps, equal-high/low liquidity pools, sweeps, BOS/CHoCH, dealing range with premium/discount and OTE bands. |
+| Volume profile | ✅ | Chart → Indicators → Volume profile | POC, VAH, VAL, 70% value area and HVN/LVN bins from the trailing 120 sessions. |
+| VSA and Wyckoff | ✅ | Company → Smart money; chart legend | Stopping volume, climactic volume, no-demand, no-supply, upthrust, spring, test, absorption; a coarse accumulation/markup/distribution/markdown phase. |
+| Trading-system guides | ✅ | Learn | SMC, ICT, Wyckoff, Volume Profile, VSA, Turtle, mean reversion, pairs, market neutral, momentum factor, ML, plus the five price-action systems and the 25-indicator glossary. |
+| Signal desk and ranked scanner | ✅ | Signal desk | Scans the liquid part of the stored universe, ranks by a transparent confluence score (trend, structure, chart pattern, SMC zone/sweep, divergence, VSA, Wyckoff, momentum and volume), and shows entry/stop/target with distance from the last close. Hard gates: minimum 5-session average turnover, at least four recent market sessions, and a corporate-action flag. A “near entry” filter shows setups within 3%. Historical expectancy now covers every setup kind: the exact label where it has a confirmed sample, otherwise a clearly labelled system-wide fallback. Low-sample and system-wide readings are marked. |
+| Adjusted prices around corporate actions | ✅ | Company → Price → Adjusted; Signal desk flags | Adjusts bars strictly before each stored ex-date (including the book-closure-derived ex-dates) and reports how many actions were applied and how many lacked an ex-date. The adjusted series is derived, never stored. The Signal desk flags symbols whose actions have no ex-date. |
+| Higher-timeframe structure | ✅ | Company → Higher timeframe | Weekly (Sunday–Thursday) and monthly trend, RSI, ATR and the latest BOS/CHoCH, built from stored daily candles, plus an alignment badge against the daily trend. NEPSE has no 4H session, so weekly is the SMC higher timeframe. |
+| Setup history and expectancy | ✅ | Company → Signal history; Signal desk | Every system's historical signals with 5/10/20-session directional win rate, average return, MFE/MAE, sample size and a 95% Wilson interval, filterable by direction. The desk attaches the same history to each ranked setup instead of only pattern rows. |
+| Backtest each trading system | ✅ | Backtest | Adds chart-pattern breakout, SMC/ICT, VSA, price-action BOS/CHoCH, Turtle 55/20, momentum (MACD) and mean-reversion (RSI) to buy-and-hold, SMA/EMA cross, RSI, MACD and breakout. Long/flat only, with the existing fee, CGT and corporate-action gates. |
+| AI prediction and analysis | 🟡 | Company → AI outlook | On-device logistic model of next-session direction over 15 causal price/volume features. Shows the probability next to the historical base rate and majority-class baseline, walk-forward accuracy, AUC, Brier score, log loss, calibration bins, an ATR expected-range band and the feature contributions that moved the probability. First runs are weak on most symbols (AUC ~52–55) and the UI labels them weak; there is no ranked AI buy list until the pooled model beats the majority baseline with AUC ≥ 56. No data leaves the machine. |
+
+**Caveat:** chart patterns, SMC zones and Wyckoff phases are geometric readings of
+past candles. A “forming” pattern can fail, measured moves are projections, and
+none of it is a forecast or recommendation.
+
 ## Keeping the client's work low
 
-- Automatic updates refresh the public data on launch and every six hours while
-  the app is open; the client never runs a command or copies CSV files.
+- Automatic updates refresh the public data on launch and after the NEPSE close
+  (15:10 NPT), retrying until that session is published, while the app is
+  running. A packaged install registers a login item and starts in the tray, so
+  closing the window does not stop the check. The client never runs a command
+  or copies CSV files. Every import is preceded by a `pre-refresh-*.db` backup
+  (newest five kept) and impossible candle rows are quarantined before they can
+  enter the store.
 - Manual CSV import is an offline fallback only.
 - Alerts arrive as desktop notifications; the smart brief summarises a session on one page.
 - Screener presets turn each requested screen into one click; every table exports to CSV.

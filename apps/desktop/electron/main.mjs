@@ -48,6 +48,9 @@ let tray = null;
 const TRAY_ICON_DATA_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAeElEQVR42mNgQAJc/OKv6YEZsAF6WY7VEfS2HMURlBgwe9m2/xQ7YtQBlGjWPtlPWwcQ8uGoA2juAEIWEJInJpGOOoCmDvifVjbqgFEHjDpg1AFD3AGU1oZD3wGUNskG3AEU14aUtooH3AF06R0N2f7hgPaQke0EAPlss+t2TW95AAAAAElFTkSuQmCC";
 
+/** Started by the login item: keep the window hidden until the user asks. */
+const START_HIDDEN = process.argv.includes("--hidden");
+
 /** Resolve the tray icon in dev and packaged builds, then fall back. */
 function trayImage() {
   const candidates = app.isPackaged
@@ -325,7 +328,9 @@ async function createWindow() {
     },
   });
 
-  window.once("ready-to-show", () => window?.show());
+  window.once("ready-to-show", () => {
+    if (!START_HIDDEN) window?.show();
+  });
   window.webContents.on(
     "did-fail-load",
     (_event, code, description, validatedUrl) => {
@@ -355,16 +360,41 @@ async function startApp() {
   createTray();
 }
 
-app.whenReady().then(startApp).catch(async (error) => {
-  const message = error instanceof Error ? error.message : String(error);
-  await dialog.showMessageBox({
-    type: "error",
-    title: "NEPSE Terminal could not start",
-    message: "The local market database could not be prepared.",
-    detail: `${message}\n\nNo empty database was created and no existing database was overwritten.`,
+/**
+ * A data terminal that only refreshes while it is open is not automatic. A
+ * packaged install therefore registers a login item and starts hidden in the
+ * tray, so the post-close refresh can run even when the client never opens the
+ * window. Set NEPSE_AUTO_LAUNCH=0 to opt out.
+ */
+function enableAutoLaunch() {
+  if (!app.isPackaged || process.env.NEPSE_AUTO_LAUNCH === "0") return;
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: true,
+      openAsHidden: true,
+      args: ["--hidden"],
+    });
+  } catch (error) {
+    console.warn(`[startup] could not register the login item: ${String(error)}`);
+  }
+}
+
+app
+  .whenReady()
+  .then(async () => {
+    enableAutoLaunch();
+    await startApp();
+  })
+  .catch(async (error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    await dialog.showMessageBox({
+      type: "error",
+      title: "NEPSE Terminal could not start",
+      message: "The local market database could not be prepared.",
+      detail: `${message}\n\nNo empty database was created and no existing database was overwritten.`,
+    });
+    app.quit();
   });
-  app.quit();
-});
 
 app.on("activate", () => {
   if (window && !window.isDestroyed()) {

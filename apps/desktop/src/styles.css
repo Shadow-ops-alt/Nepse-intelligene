@@ -920,6 +920,71 @@ kbd {
 
 /* ------------------------------------------------------------------ buttons */
 
+.linklike {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.linklike:hover {
+  text-decoration: underline;
+}
+
+.ai-prob {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-prob-bar {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.ai-prob-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 5px;
+}
+
+.ai-contrib {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-contrib-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px 56px;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.ai-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.ai-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--up);
+}
+
+.ai-bar.negative > span {
+  background: var(--down);
+}
+
 .button {
   display: inline-flex;
   align-items: center;

@@ -220,7 +220,7 @@ export function DataPage({
 
       <Card
         title="Automatic updates"
-        subtitle="The app checks the public archive itself while it is open"
+        subtitle="The app checks the public archive itself while it is running"
         action={
           refresh ? (
             <Badge
@@ -254,13 +254,26 @@ export function DataPage({
         ) : (
           <>
             <p className="muted">
-              On launch and every{" "}
-              {refresh.intervalMinutes >= 60
-                ? `${Math.round(refresh.intervalMinutes / 60)} hours`
-                : `${refresh.intervalMinutes} minutes`}
-              , the app checks the public archive for new end-of-day sessions,
-              imports them into this database and keeps the raw snapshot. Your
-              watchlist, portfolio and notes are never touched.
+              {refresh.scheduleMode === "market" ? (
+                <>
+                  On launch, and after the NEPSE close (15:10 NPT) with retries
+                  until that session is published, the app checks the public
+                  archive and imports new end-of-day sessions while it is
+                  running. Keep it in the tray so the check can happen. Your
+                  watchlist, portfolio and notes are never touched.
+                </>
+              ) : (
+                <>
+                  On launch and every{" "}
+                  {refresh.intervalMinutes >= 60
+                    ? `${Math.round(refresh.intervalMinutes / 60)} hours`
+                    : `${refresh.intervalMinutes} minutes`}
+                  , the app checks the public archive for new end-of-day
+                  sessions, imports them into this database and keeps the raw
+                  snapshot. Your watchlist, portfolio and notes are never
+                  touched.
+                </>
+              )}
             </p>
 
             {refresh.running ? (
@@ -350,6 +363,22 @@ export function DataPage({
                     }`
                   : ""}
                 .
+                {refresh.lastResult.quarantinedCandles ? (
+                  <>
+                    {" "}
+                    {refresh.lastResult.quarantinedCandles.toLocaleString()}{" "}
+                    suspicious candle row
+                    {refresh.lastResult.quarantinedCandles === 1 ? "" : "s"} were
+                    quarantined before import.
+                  </>
+                ) : null}
+              </p>
+            )}
+
+            {refresh.lastResult?.backupPath && (
+              <p className="muted small">
+                Pre-import backup:{" "}
+                <code>{refresh.lastResult.backupPath}</code>
               </p>
             )}
 

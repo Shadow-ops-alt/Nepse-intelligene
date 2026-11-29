@@ -17,21 +17,43 @@ import {
 } from "lightweight-charts";
 import {
   adx,
+  analyzeSmc,
+  analyzeWyckoff,
   autoTrendlines,
+  awesomeOscillator,
   bollinger,
+  cci,
+  cmf,
+  detectChartPatterns,
   divergences,
+  donchian,
   ema,
+  fibonacciRetracement,
   ichimoku,
+  keltner,
   macd,
   marketStructure,
+  mfi,
+  momentum,
   obv,
   parabolicSar,
+  relativeVolume,
+  roc,
+  rollingVwap,
   rsi,
+  rvi,
   sma,
+  stochRsi,
+  stochastic,
   supertrend,
   supplyDemandZones,
   supportResistanceZones,
   swingPoints,
+  volumeProfile,
+  williamsR,
+  OSCILLATORS,
+  type IndicatorSeries,
+  type OscillatorId,
 } from "@stock/analytics";
 import type { Candle } from "../types";
 import { useTheme, type ResolvedTheme } from "../theme";
@@ -74,6 +96,15 @@ interface ChartPalette {
   resistance: string;
   demand: string;
   supply: string;
+  vwap: string;
+  channel: string;
+  orderBlockBull: string;
+  orderBlockBear: string;
+  fvg: string;
+  liquidity: string;
+  pattern: string;
+  poc: string;
+  neutral: string;
 }
 
 const PALETTES: Record<ResolvedTheme, ChartPalette> = {
@@ -106,6 +137,15 @@ const PALETTES: Record<ResolvedTheme, ChartPalette> = {
     resistance: "#d23347",
     demand: "#0b9bb5",
     supply: "#e8890c",
+    vwap: "#0f766e",
+    channel: "rgba(102, 112, 133, 0.55)",
+    orderBlockBull: "#0a8a57",
+    orderBlockBear: "#d23347",
+    fvg: "#8b3fd9",
+    liquidity: "#e8890c",
+    pattern: "#3355e0",
+    poc: "#b45309",
+    neutral: "#566070",
   },
   dark: {
     text: "#9ba6b6",
@@ -136,6 +176,15 @@ const PALETTES: Record<ResolvedTheme, ChartPalette> = {
     resistance: "#ff6676",
     demand: "#3fd0e6",
     supply: "#f5a524",
+    vwap: "#5eead4",
+    channel: "rgba(155, 166, 182, 0.5)",
+    orderBlockBull: "#2bc98f",
+    orderBlockBear: "#ff6676",
+    fvg: "#b98cff",
+    liquidity: "#f5a524",
+    pattern: "#7091ff",
+    poc: "#fbbf24",
+    neutral: "#9ba6b6",
   },
 };
 
@@ -149,9 +198,38 @@ export type Overlay =
   | "bb"
   | "supertrend"
   | "ichimoku"
-  | "psar";
-export type Study = "volume" | "rsi" | "macd" | "obv" | "adx";
-export type Analysis = "sr" | "sd" | "trendlines" | "structure" | "swings" | "divergence";
+  | "psar"
+  | "vwap"
+  | "keltner"
+  | "donchian"
+  | "fib"
+  | "vp";
+export type Study =
+  | "volume"
+  | "rsi"
+  | "macd"
+  | "obv"
+  | "adx"
+  | "stochastic"
+  | "stoch-rsi"
+  | "cci"
+  | "mfi"
+  | "williams-r"
+  | "awesome"
+  | "roc"
+  | "cmf"
+  | "rvi"
+  | "momentum"
+  | "relvol";
+export type Analysis =
+  | "sr"
+  | "sd"
+  | "trendlines"
+  | "structure"
+  | "swings"
+  | "divergence"
+  | "patterns"
+  | "smc";
 export type ChartRange = "1M" | "3M" | "6M" | "1Y" | "3Y" | "5Y" | "ALL";
 
 export interface ChartMarker {
@@ -187,6 +265,11 @@ const OVERLAY_LABEL: Record<Overlay, string> = {
   supertrend: "Supertrend",
   ichimoku: "Ichimoku",
   psar: "Parabolic SAR",
+  vwap: "VWAP 20",
+  keltner: "Keltner",
+  donchian: "Donchian",
+  fib: "Fib levels",
+  vp: "Volume profile",
 };
 
 const STUDY_LABEL: Record<Study, string> = {
@@ -195,6 +278,17 @@ const STUDY_LABEL: Record<Study, string> = {
   macd: "MACD",
   obv: "OBV",
   adx: "ADX / DMI",
+  stochastic: "Stochastic",
+  "stoch-rsi": "Stoch RSI",
+  cci: "CCI 20",
+  mfi: "MFI 14",
+  "williams-r": "Williams %R",
+  awesome: "Awesome",
+  roc: "Rate of change",
+  cmf: "Chaikin MF",
+  rvi: "RVI",
+  momentum: "Momentum",
+  relvol: "Relative volume",
 };
 
 const ANALYSIS_LABEL: Record<Analysis, string> = {
@@ -203,7 +297,9 @@ const ANALYSIS_LABEL: Record<Analysis, string> = {
   trendlines: "Auto trendlines",
   structure: "BOS / CHoCH",
   swings: "Swing high/low",
-  divergence: "RSI divergence",
+  divergence: "Divergence",
+  patterns: "Chart patterns",
+  smc: "SMC / ICT",
 };
 
 const DRAW_TOOLS: Array<{ tool: DrawingTool; glyph: string }> = [
@@ -277,7 +373,7 @@ interface LegendState {
   close: number;
   volume: number | null;
   change: number | null;
-  values: Partial<Record<Overlay | "rsi" | "macd" | "adx", number>>;
+  values: Partial<Record<string, number>>;
 }
 
 export function PriceChart({
@@ -325,6 +421,7 @@ export function PriceChart({
     showVolume ? defaultStudies : defaultStudies.filter((s) => s !== "volume"),
   );
   const [analysis, setAnalysis] = useState<Analysis[]>(defaultAnalysis);
+  const [divergenceOscillator, setDivergenceOscillator] = useState<OscillatorId>("rsi");
   const [showMarkers, setShowMarkers] = useState(markers.length > 0);
   const [showPatternZones, setShowPatternZones] = useState(false);
   const [legend, setLegend] = useState<LegendState | null>(null);
@@ -385,8 +482,39 @@ export function PriceChart({
       adx: dmi.adx,
       plusDi: dmi.plusDi,
       minusDi: dmi.minusDi,
+      vwap: rollingVwap(series, 20),
+      keltner: keltner(series, 20, 10, 2),
+      donchian: donchian(series, 20),
+      fib: fibonacciRetracement(series, 120),
+      profile: volumeProfile(series, 24, 120, 0.7),
     };
   }, [closes, series]);
+
+  // One aligned series per registered oscillator, used by the pane selectors
+  // and by the divergence scan so every indicator shares the same warm-up.
+  const oscillatorMap = useMemo(() => {
+    const map = {} as Record<OscillatorId, IndicatorSeries>;
+    for (const spec of OSCILLATORS) map[spec.id] = spec.compute(series);
+    return map;
+  }, [series]);
+  const stochasticStudy = useMemo(() => stochastic(series, 14, 3), [series]);
+  const stochRsiStudy = useMemo(() => stochRsi(series), [series]);
+
+  const chartPatterns = useMemo(
+    () =>
+      analysis.includes("patterns")
+        ? detectChartPatterns(series, { lookback: 240 })
+        : [],
+    [series, analysis],
+  );
+  const smc = useMemo(
+    () => (analysis.includes("smc") ? analyzeSmc(series) : null),
+    [series, analysis],
+  );
+  const wyckoff = useMemo(
+    () => (analysis.includes("smc") ? analyzeWyckoff(series) : null),
+    [series, analysis],
+  );
 
   const palette = PALETTES[resolved];
 
@@ -433,8 +561,175 @@ export function PriceChart({
         });
       }
     }
+    if (overlays.includes("fib") && indicators.fib) {
+      const fromIndex = Math.max(0, n - 250);
+      for (const level of indicators.fib.levels) {
+        shapes.push({
+          kind: "line",
+          fromIndex,
+          fromPrice: level.price,
+          toIndex: n - 1,
+          toPrice: level.price,
+          extend: true,
+          dashed: level.ratio !== 0 && level.ratio !== 1,
+          color: palette.channel,
+          label: `Fib ${level.label}%`,
+        });
+      }
+    }
+    if (overlays.includes("vp") && indicators.profile) {
+      const fromIndex = Math.max(0, n - 250);
+      shapes.push({
+        kind: "zone",
+        low: indicators.profile.val,
+        high: indicators.profile.vah,
+        fromIndex,
+        color: palette.poc,
+        label: "Value area 70%",
+      });
+      const profileLines: Array<[number, string, boolean]> = [
+        [indicators.profile.poc, "POC", false],
+        [indicators.profile.vah, "VAH", true],
+        [indicators.profile.val, "VAL", true],
+      ];
+      for (const [price, label, dashed] of profileLines) {
+        shapes.push({
+          kind: "line",
+          fromIndex,
+          fromPrice: price,
+          toIndex: n - 1,
+          toPrice: price,
+          extend: true,
+          dashed,
+          color: palette.poc,
+          label,
+        });
+      }
+    }
+    if (analysis.includes("patterns")) {
+      for (const pattern of chartPatterns.slice(-10)) {
+        const color =
+          pattern.bias === "bullish"
+            ? palette.up
+            : pattern.bias === "bearish"
+              ? palette.down
+              : palette.pattern;
+        if (pattern.neckline !== undefined) {
+          shapes.push({
+            kind: "line",
+            fromIndex: pattern.startIndex,
+            fromPrice: pattern.neckline,
+            toIndex: pattern.endIndex,
+            toPrice: pattern.neckline,
+            extend: false,
+            dashed: true,
+            color,
+            label: `${pattern.name}${pattern.status === "confirmed" ? "" : " (forming)"}`,
+          });
+        }
+        if (pattern.target !== undefined) {
+          shapes.push({
+            kind: "line",
+            fromIndex: pattern.endIndex,
+            fromPrice: pattern.target,
+            toIndex: n - 1,
+            toPrice: pattern.target,
+            extend: true,
+            dashed: true,
+            color,
+            label: "Measured move",
+          });
+        }
+      }
+    }
+    if (analysis.includes("smc") && smc) {
+      for (const block of smc.orderBlocks.filter((item) => !item.invalidated).slice(-12)) {
+        shapes.push({
+          kind: "zone",
+          low: block.low,
+          high: block.high,
+          fromIndex: block.candleIndex,
+          color:
+            block.kind === "bullish"
+              ? palette.orderBlockBull
+              : palette.orderBlockBear,
+          label: `${block.kind === "bullish" ? "Bullish" : "Bearish"} OB${block.mitigated ? " · mitigated" : " · fresh"}`,
+        });
+      }
+      for (const gap of smc.fairValueGaps.filter((item) => !item.filled).slice(-12)) {
+        shapes.push({
+          kind: "zone",
+          low: gap.low,
+          high: gap.high,
+          fromIndex: Math.max(0, gap.index - 1),
+          toIndex: Math.min(n - 1, gap.index + 1),
+          color: palette.fvg,
+          label: `${gap.kind === "bullish" ? "Bullish" : "Bearish"} FVG`,
+        });
+      }
+      for (const pool of smc.liquidityPools.filter((item) => !item.swept).slice(-8)) {
+        shapes.push({
+          kind: "line",
+          fromIndex: pool.indexes[0] ?? 0,
+          fromPrice: pool.price,
+          toIndex: n - 1,
+          toPrice: pool.price,
+          extend: true,
+          dashed: true,
+          color: palette.liquidity,
+          label: `${pool.kind === "buy-side" ? "Buy-side" : "Sell-side"} liquidity`,
+        });
+      }
+      if (smc.dealingRange) {
+        const range = smc.dealingRange;
+        const fromIndex = Math.max(0, n - 120);
+        const rangeLines: Array<[number, string, boolean]> = [
+          [range.high, "Range high", false],
+          [range.equilibrium, "Equilibrium 50%", true],
+          [range.low, "Range low", false],
+        ];
+        for (const [price, label, dashed] of rangeLines) {
+          shapes.push({
+            kind: "line",
+            fromIndex,
+            fromPrice: price,
+            toIndex: n - 1,
+            toPrice: price,
+            extend: true,
+            dashed,
+            color: palette.neutral,
+            label,
+          });
+        }
+        shapes.push({
+          kind: "zone",
+          low: range.oteBuyLow,
+          high: range.oteBuyHigh,
+          fromIndex,
+          color: palette.up,
+          label: "OTE buy 62–79%",
+        });
+        shapes.push({
+          kind: "zone",
+          low: range.oteSellLow,
+          high: range.oteSellHigh,
+          fromIndex,
+          color: palette.down,
+          label: "OTE sell 62–79%",
+        });
+      }
+    }
     return shapes;
-  }, [series, analysis, palette]);
+  }, [
+    series,
+    analysis,
+    overlays,
+    palette,
+    indicators.fib,
+    indicators.profile,
+    chartPatterns,
+    smc,
+  ]);
 
   // Multi-candle patterns: shade the two or three candles that together form
   // each detected pattern. Only the most recent hits are drawn so a long
@@ -507,20 +802,70 @@ export function PriceChart({
       }
     }
     if (analysis.includes("divergence")) {
-      for (const div of divergences(series, indicators.rsi)) {
+      for (const div of divergences(series, oscillatorMap[divergenceOscillator])
+        .filter((item) => item.toIndex >= series.length - 250)
+        .slice(-40)) {
         const bullish = div.type.endsWith("bullish");
+        const prefix = div.type.startsWith("hidden")
+          ? "hDiv"
+          : div.type.startsWith("exaggerated")
+            ? "xDiv"
+            : "Div";
         list.push({
           time: dates[div.toIndex] as Time,
           position: bullish ? "belowBar" : "aboveBar",
           shape: "square",
           color: bullish ? palette.up : palette.down,
-          text: div.type.startsWith("hidden") ? "hDiv" : "Div",
+          text: prefix,
           size: 0.8,
         });
       }
     }
+    if (analysis.includes("patterns")) {
+      for (const pattern of chartPatterns.slice(-10)) {
+        list.push({
+          time: dates[pattern.endIndex] as Time,
+          position: pattern.bias === "bearish" ? "aboveBar" : "belowBar",
+          shape:
+            pattern.bias === "bullish"
+              ? "arrowUp"
+              : pattern.bias === "bearish"
+                ? "arrowDown"
+                : "circle",
+          color:
+            pattern.bias === "bullish"
+              ? palette.up
+              : pattern.bias === "bearish"
+                ? palette.down
+                : palette.pattern,
+          text: markerCode(pattern.name),
+          size: 0.9,
+        });
+      }
+    }
+    if (analysis.includes("smc") && smc) {
+      for (const sweep of smc.sweeps.slice(-12)) {
+        list.push({
+          time: dates[sweep.index] as Time,
+          position: sweep.kind === "bullish" ? "belowBar" : "aboveBar",
+          shape: "circle",
+          color: sweep.kind === "bullish" ? palette.up : palette.down,
+          text: sweep.kind === "bullish" ? "Sweep▲" : "Sweep▼",
+          size: 0.7,
+        });
+      }
+    }
     return list;
-  }, [series, dates, analysis, indicators.rsi, palette]);
+  }, [
+    series,
+    dates,
+    analysis,
+    divergenceOscillator,
+    oscillatorMap,
+    chartPatterns,
+    smc,
+    palette,
+  ]);
 
   const markersByDay = useMemo(() => {
     const map = new Map<string, ChartMarker[]>();
@@ -560,10 +905,24 @@ export function PriceChart({
           rsi: indicators.rsi[index] ?? undefined,
           macd: indicators.macd[index] ?? undefined,
           adx: indicators.adx[index] ?? undefined,
+          vwap: indicators.vwap[index] ?? undefined,
+          keltner: indicators.keltner.middle[index] ?? undefined,
+          donchian: indicators.donchian.middle[index] ?? undefined,
+          stochastic: stochasticStudy.k[index] ?? undefined,
+          "stoch-rsi": stochRsiStudy.k[index] ?? undefined,
+          cci: oscillatorMap.cci[index] ?? undefined,
+          mfi: oscillatorMap.mfi[index] ?? undefined,
+          "williams-r": oscillatorMap["williams-r"][index] ?? undefined,
+          awesome: oscillatorMap["awesome-oscillator"][index] ?? undefined,
+          roc: oscillatorMap.roc[index] ?? undefined,
+          cmf: oscillatorMap.cmf[index] ?? undefined,
+          rvi: oscillatorMap.rvi[index] ?? undefined,
+          momentum: oscillatorMap.momentum[index] ?? undefined,
+          relvol: oscillatorMap["relative-volume"][index] ?? undefined,
         },
       };
     },
-    [series, indicators, showVolume],
+    [series, indicators, oscillatorMap, stochasticStudy, stochRsiStudy, showVolume],
   );
 
   const applyRange = useCallback(
@@ -755,6 +1114,20 @@ export function PriceChart({
       sar.setData(points);
     }
 
+    if (overlays.includes("vwap")) {
+      addLine(indicators.vwap, palette.vwap, 0, LineStyle.Solid, 2);
+    }
+    if (overlays.includes("keltner")) {
+      addLine(indicators.keltner.upper, palette.channel, 0, LineStyle.Dashed);
+      addLine(indicators.keltner.middle, palette.channel, 0, LineStyle.Solid);
+      addLine(indicators.keltner.lower, palette.channel, 0, LineStyle.Dashed);
+    }
+    if (overlays.includes("donchian")) {
+      addLine(indicators.donchian.upper, palette.channel, 0, LineStyle.Dashed);
+      addLine(indicators.donchian.middle, palette.channel, 0, LineStyle.Dotted);
+      addLine(indicators.donchian.lower, palette.channel, 0, LineStyle.Dashed);
+    }
+
     if (studies.includes("volume") && showVolume) {
       const volume = instance.addSeries(HistogramSeries, {
         priceFormat: { type: "volume" },
@@ -787,6 +1160,18 @@ export function PriceChart({
           title: "",
         });
       }
+    };
+    const addStudyPane = (
+      values: IndicatorSeries,
+      color: string,
+      levels: number[],
+      secondary?: IndicatorSeries,
+    ) => {
+      const line = addLine(values, color, pane, LineStyle.Solid, 2);
+      if (secondary) addLine(secondary, palette.signal, pane);
+      if (levels.length > 0) guides(line, levels);
+      studyPanes.push(pane);
+      pane += 1;
     };
     if (studies.includes("rsi")) {
       const rsiLine = addLine(indicators.rsi, palette.rsi, pane, LineStyle.Solid, 2);
@@ -827,6 +1212,39 @@ export function PriceChart({
       guides(adxLine, [25]);
       studyPanes.push(pane);
       pane += 1;
+    }
+    if (studies.includes("stochastic")) {
+      addStudyPane(stochasticStudy.k, palette.macd, [20, 80], stochasticStudy.d);
+    }
+    if (studies.includes("stoch-rsi")) {
+      addStudyPane(stochRsiStudy.k, palette.rsi, [20, 80], stochRsiStudy.d);
+    }
+    if (studies.includes("cci")) {
+      addStudyPane(oscillatorMap.cci, palette.rsi, [-100, 100]);
+    }
+    if (studies.includes("mfi")) {
+      addStudyPane(oscillatorMap.mfi, palette.macd, [20, 80]);
+    }
+    if (studies.includes("williams-r")) {
+      addStudyPane(oscillatorMap["williams-r"], palette.rsi, [-80, -20]);
+    }
+    if (studies.includes("awesome")) {
+      addStudyPane(oscillatorMap["awesome-oscillator"], palette.macd, [0]);
+    }
+    if (studies.includes("roc")) {
+      addStudyPane(oscillatorMap.roc, palette.macd, [0]);
+    }
+    if (studies.includes("cmf")) {
+      addStudyPane(oscillatorMap.cmf, palette.macd, [0]);
+    }
+    if (studies.includes("rvi")) {
+      addStudyPane(oscillatorMap.rvi, palette.rsi, [30, 70]);
+    }
+    if (studies.includes("momentum")) {
+      addStudyPane(oscillatorMap.momentum, palette.macd, [0]);
+    }
+    if (studies.includes("relvol")) {
+      addStudyPane(oscillatorMap["relative-volume"], palette.signal, [1]);
     }
 
     const panes = instance.panes();
@@ -900,6 +1318,9 @@ export function PriceChart({
     series,
     dates,
     indicators,
+    oscillatorMap,
+    stochasticStudy,
+    stochRsiStudy,
     palette,
     overlays,
     studies,
@@ -936,6 +1357,11 @@ export function PriceChart({
     supertrend: palette.up,
     ichimoku: palette.cloudA,
     psar: palette.text,
+    vwap: palette.vwap,
+    keltner: palette.channel,
+    donchian: palette.channel,
+    fib: palette.channel,
+    vp: palette.poc,
   };
   const fmt = (value: number | undefined | null, digits = 2) =>
     value === null || value === undefined || !Number.isFinite(value)
@@ -1136,11 +1562,30 @@ export function PriceChart({
               ))}
             </div>
           </div>
+          {analysis.includes("divergence") && (
+            <div className="row">
+              <span className="chart-panel-title">Divergence oscillator</span>
+              <select
+                value={divergenceOscillator}
+                onChange={(event) =>
+                  setDivergenceOscillator(event.target.value as OscillatorId)
+                }
+              >
+                {OSCILLATORS.map((spec) => (
+                  <option key={spec.id} value={spec.id}>
+                    {spec.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <p className="muted tiny">
             Zones cluster swing highs/lows within 1.5%; supply/demand = tight
             base then a ≥1.5×ATR impulse; trendlines join the last two swing
-            pivots; BOS/CHoCH = close through the last confirmed swing. These
-            describe past prices, not forecasts.
+            pivots; BOS/CHoCH = close through the last confirmed swing. Chart
+            patterns use fractal pivots; SMC draws order blocks, fair-value
+            gaps, equal-high/low liquidity and the dealing range (premium,
+            discount, OTE). These describe past prices, not forecasts.
           </p>
         </div>
       )}
@@ -1262,7 +1707,15 @@ export function PriceChart({
           )}
           {variant === "candles" &&
             overlays
-              .filter((overlay) => overlay !== "bb" && overlay !== "ichimoku")
+              .filter(
+                (overlay) =>
+                  overlay !== "bb" &&
+                  overlay !== "ichimoku" &&
+                  overlay !== "keltner" &&
+                  overlay !== "donchian" &&
+                  overlay !== "fib" &&
+                  overlay !== "vp",
+              )
               .map((overlay) => (
                 <span className="legend-item" key={overlay}>
                   <span
@@ -1286,6 +1739,47 @@ export function PriceChart({
           {studies.includes("adx") && (
             <span className="legend-item">
               ADX <strong>{fmt(shown.values.adx)}</strong>
+            </span>
+          )}
+          {(
+            [
+              "stochastic",
+              "stoch-rsi",
+              "cci",
+              "mfi",
+              "williams-r",
+              "awesome",
+              "roc",
+              "cmf",
+              "rvi",
+              "momentum",
+              "relvol",
+            ] as Study[]
+          )
+            .filter((study) => studies.includes(study))
+            .map((study) => (
+              <span className="legend-item" key={study}>
+                {STUDY_LABEL[study]} <strong>{fmt(shown.values[study])}</strong>
+              </span>
+            ))}
+          {analysis.includes("smc") && smc && (
+            <span className="legend-item">
+              SMC{" "}
+              <strong>
+                {smc.orderBlocks.filter((block) => !block.invalidated).length} OB ·{" "}
+                {smc.fairValueGaps.filter((gap) => !gap.filled).length} FVG
+              </strong>
+            </span>
+          )}
+          {analysis.includes("smc") && wyckoff && wyckoff.phase !== "unknown" && (
+            <span className="legend-item">
+              Wyckoff <strong>{wyckoff.phase}</strong>
+            </span>
+          )}
+          {analysis.includes("patterns") && chartPatterns.length > 0 && (
+            <span className="legend-item">
+              {chartPatterns.at(-1)!.name}{" "}
+              <strong>{chartPatterns.at(-1)!.status}</strong>
             </span>
           )}
           {showMarkers &&

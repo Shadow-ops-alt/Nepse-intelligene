@@ -1,15 +1,29 @@
 import { useMemo, useState } from "react";
 import {
+  aggregateCandles,
+  analyzeSmc,
+  analyzeWyckoff,
+  detectChartPatterns,
   logReturns,
   mergeLiveDaily,
   monthlyReturns,
   quantProfile,
   relativeRisk,
+  setupHistory,
+  summarizeTimeframe,
+  timeframeAlignment,
+  type ChartPatternHit,
   type PatternHit,
+  type SetupBias,
+  type SetupHistory,
+  type SetupSystem,
+  type SmcAnalysis,
+  type WyckoffAnalysis,
 } from "@stock/analytics";
 import { api, formatCompact, formatNumber } from "../api";
 import { useApi } from "../hooks";
 import type {
+  AiOutlookResponse,
   AnalysisResponse,
   Candle,
   CandlesResponse,
@@ -59,7 +73,15 @@ interface WatchlistResponse {
   symbols: string[];
 }
 
-type DetailTab = "performance" | "seasonality" | "patterns" | "distribution";
+type DetailTab =
+  | "performance"
+  | "seasonality"
+  | "patterns"
+  | "chart-patterns"
+  | "smart-money"
+  | "signal-history"
+  | "ai"
+  | "distribution";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -81,6 +103,12 @@ export function CompanyPage({
   );
   const analysisState = useApi<AnalysisResponse>(
     `/api/analysis?symbol=${encodeURIComponent(symbol)}`,
+  );
+  const [adjusted, setAdjusted] = useState(false);
+  const adjustedState = useApi<CandlesResponse>(
+    adjusted
+      ? `/api/candles?symbol=${encodeURIComponent(symbol)}&adjusted=1`
+      : null,
   );
   const indexState = useApi<CandlesResponse>("/api/candles?kind=index&symbol=NEPSE");
   const companiesState = useApi<CompaniesResponse>("/api/companies");
@@ -110,6 +138,10 @@ export function CompanyPage({
     () => mergeLiveDaily(candles, liveDaily.bar),
     [candles, liveDaily.bar],
   );
+  const chartCandles = adjusted
+    ? (adjustedState.data?.candles ?? daily.candles)
+    : daily.candles;
+  const adjustment = adjustedState.data?.adjustment ?? null;
 
   const profile = useMemo(
     () => (candles.length >= 2 ? quantProfile(candles) : null),
@@ -133,6 +165,53 @@ export function CompanyPage({
           span: hit.span,
         })),
     [profile],
+  );
+  const chartPatterns = useMemo(
+    () => (candles.length >= 30 ? detectChartPatterns(candles, { lookback: 240 }) : []),
+    [candles],
+  );
+  const smc = useMemo(
+    () => (candles.length >= 30 ? analyzeSmc(candles) : null),
+    [candles],
+  );
+  const wyckoff = useMemo(
+    () => (candles.length >= 30 ? analyzeWyckoff(candles) : null),
+    [candles],
+  );
+  const dailyTrend = useMemo(() => {
+    if (!analysis) return null;
+    const { lastClose, sma20, sma50, sma200 } = analysis;
+    if (lastClose === null || sma20 === null || sma50 === null) return null;
+    if (lastClose > sma20 && sma20 > sma50 && (sma200 === null || sma50 > sma200)) {
+      return "up" as const;
+    }
+    if (lastClose < sma20 && sma20 < sma50 && (sma200 === null || sma50 < sma200)) {
+      return "down" as const;
+    }
+    return "sideways" as const;
+  }, [analysis]);
+  const weeklyRead = useMemo(
+    () => (candles.length >= 60 ? summarizeTimeframe(candles, "1week") : null),
+    [candles],
+  );
+  const monthlyRead = useMemo(
+    () => (candles.length >= 120 ? summarizeTimeframe(candles, "1month") : null),
+    [candles],
+  );
+  const weeklyPatterns = useMemo(() => {
+    if (candles.length < 60) return [];
+    return detectChartPatterns(aggregateCandles(candles, "1week"), {
+      lookback: 120,
+    }).slice(-3);
+  }, [candles]);
+  const htfAlignment = useMemo(
+    () =>
+      timeframeAlignment(
+        dailyTrend,
+        weeklyRead?.trend ?? null,
+        monthlyRead?.trend ?? null,
+      ),
+    [dailyTrend, weeklyRead, monthlyRead],
   );
 
   const last = candles.at(-1) ?? null;
@@ -353,12 +432,24 @@ export function CompanyPage({
                   : `Live session ${nptDate(new Date().toISOString()) ?? ""} · NEPSE latest-session graph + live samples`
               }
               action={
-                <Segmented
-                  label="Chart timeframe"
-                  value={timeframe}
-                  onChange={setTimeframe}
-                  items={TIMEFRAME_OPTIONS}
-                />
+                <div className="row">
+                  <button
+                    type="button"
+                    className="toggle-chip"
+                    aria-pressed={adjusted}
+                    disabled={timeframe !== "1D"}
+                    title="Adjust past prices for bonus, right and split actions that have an ex-date"
+                    onClick={() => setAdjusted((value) => !value)}
+                  >
+                    Adjusted
+                  </button>
+                  <Segmented
+                    label="Chart timeframe"
+                    value={timeframe}
+                    onChange={setTimeframe}
+                    items={TIMEFRAME_OPTIONS}
+                  />
+                </div>
               }
               footer={
                 timeframe === "1D" ? (
@@ -377,11 +468,26 @@ export function CompanyPage({
                         {last?.timestamp.slice(0, 10)}.
                       </span>
                     )}
-                    {unadjusted && (
+                    {adjusted ? (
                       <span>
-                        Prices are unadjusted for bonus/rights; long-window indicators
-                        can show artificial drops.
+                        {adjustment
+                          ? `Adjusted for ${adjustment.applied} action${adjustment.applied === 1 ? "" : "s"}${
+                              adjustment.unresolved > 0
+                                ? `; ${adjustment.unresolved} action${adjustment.unresolved === 1 ? "" : "s"} lack an ex-date and were not applied`
+                                : ""
+                            }. Derived series.`
+                          : adjustedState.loading
+                            ? "Building the adjusted series…"
+                            : "No corporate-action data; showing raw prices."}
                       </span>
+                    ) : (
+                      unadjusted && (
+                        <span>
+                          Prices are unadjusted for bonus/rights; long-window
+                          indicators can show artificial drops. Turn on
+                          “Adjusted” to apply actions that have an ex-date.
+                        </span>
+                      )
                     )}
                   </div>
                 ) : (
@@ -399,7 +505,7 @@ export function CompanyPage({
             >
               {timeframe === "1D" ? (
                 <PriceChart
-                  candles={daily.candles}
+                  candles={chartCandles}
                   size="tall"
                   defaultRange="1Y"
                   defaultOverlays={COMPANY_OVERLAYS}
@@ -455,6 +561,76 @@ export function CompanyPage({
               </Card>
 
               <Card
+                title="Higher timeframe"
+                subtitle="Weekly and monthly structure for the SMC workflow"
+                action={
+                  <Badge
+                    tone={
+                      htfAlignment === "aligned-up"
+                        ? "good"
+                        : htfAlignment === "aligned-down"
+                          ? "bad"
+                          : "neutral"
+                    }
+                  >
+                    {htfAlignment.replaceAll("-", " ")}
+                  </Badge>
+                }
+                footer="NEPSE has no 4H session; weekly is the higher timeframe. Derived from stored daily candles."
+              >
+                {weeklyRead || monthlyRead ? (
+                  <div className="stack-sm">
+                    {[weeklyRead, monthlyRead].map((read) =>
+                      read ? (
+                        <div key={read.timeframe}>
+                          <div
+                            className="row"
+                            style={{ justifyContent: "space-between" }}
+                          >
+                            <strong>
+                              {read.timeframe === "1week" ? "Weekly" : "Monthly"}
+                            </strong>
+                            <Badge
+                              tone={
+                                read.trend === "up"
+                                  ? "good"
+                                  : read.trend === "down"
+                                    ? "bad"
+                                    : "neutral"
+                              }
+                            >
+                              {read.trend}
+                            </Badge>
+                          </div>
+                          <div className="muted tiny">
+                            {read.bars} bars · RSI{" "}
+                            {formatNumber(read.rsi14, 1)} · ATR{" "}
+                            {formatNumber(read.atrPercent, 1)}%
+                            {read.structure
+                              ? ` · ${read.structure.type} ${read.structure.direction}`
+                              : ""}
+                          </div>
+                        </div>
+                      ) : null,
+                    )}
+                    {weeklyPatterns.length > 0 && (
+                      <div className="muted tiny">
+                        Weekly patterns:{" "}
+                        {weeklyPatterns
+                          .map(
+                            (pattern) =>
+                              `${pattern.name} (${pattern.status})`,
+                          )
+                          .join(", ")}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <EmptyState title="Needs more history" />
+                )}
+              </Card>
+
+              <Card
                 title="Pivot levels"
                 subtitle={`Classic pivots from ${last?.timestamp.slice(0, 10)} H/L/C`}
                 action={<Badge tone="info">derived</Badge>}
@@ -483,6 +659,20 @@ export function CompanyPage({
                   label: "Candlestick patterns",
                   count: profile?.patterns.length ?? 0,
                 },
+                {
+                  value: "chart-patterns",
+                  label: "Chart patterns",
+                  count: chartPatterns.length,
+                },
+                {
+                  value: "smart-money",
+                  label: "Smart money",
+                  count: smc
+                    ? smc.orderBlocks.length + smc.fairValueGaps.length
+                    : 0,
+                },
+                { value: "signal-history", label: "Signal history" },
+                { value: "ai", label: "AI outlook" },
                 { value: "distribution", label: "Return distribution" },
               ]}
             />
@@ -493,6 +683,16 @@ export function CompanyPage({
             {profile && tab === "patterns" && (
               <PatternPanel candles={candles} hits={profile.patterns} />
             )}
+            {tab === "chart-patterns" && (
+              <ChartPatternPanel candles={candles} patterns={chartPatterns} />
+            )}
+            {tab === "smart-money" && (
+              <SmartMoneyPanel candles={candles} smc={smc} wyckoff={wyckoff} />
+            )}
+            {tab === "signal-history" && (
+              <SignalHistoryPanel candles={candles} />
+            )}
+            {tab === "ai" && <AiOutlookPanel symbol={symbol} />}
             {tab === "distribution" && (
               <DistributionPanel candles={candles} sessionsPerYear={profile?.sessionsPerYear ?? 240} />
             )}
@@ -889,6 +1089,826 @@ function PatternPanel({ candles, hits }: { candles: Candle[]; hits: PatternHit[]
           </p>
         </>
       )}
+    </div>
+  );
+}
+
+function AiOutlookPanel({ symbol }: { symbol: string }) {
+  const state = useApi<AiOutlookResponse>(
+    `/api/ai/outlook?symbol=${encodeURIComponent(symbol)}`,
+  );
+  if (state.error) return <Notice tone="error">{state.error}</Notice>;
+  const outlook = state.data?.outlook;
+  if (!outlook) return <Spinner label="Fitting the local model" />;
+  if (!outlook.available) {
+    return (
+      <div className="stack">
+        <EmptyState title="Not enough history for an out-of-sample model" />
+        <p className="muted small">{outlook.reason}</p>
+      </div>
+    );
+  }
+  const probability = (outlook.probability ?? 0) * 100;
+  const base = outlook.baseRate ?? 0;
+  const edge = outlook.edge ?? 0;
+  const metrics = outlook.metrics;
+  const maxContribution = Math.max(
+    0.001,
+    ...outlook.contributions.map((item) => Math.abs(item.contribution)),
+  );
+  return (
+    <div className="stack">
+      <Notice tone={outlook.reliability === "good" ? "info" : "warn"}>
+        <strong>Next-session direction: {probability.toFixed(1)}%.</strong>{" "}
+        The symbol's historical up-rate is {base.toFixed(1)}%, so the model
+        adds {edge >= 0 ? "+" : ""}
+        {edge.toFixed(1)} points. Out-of-sample sample:{" "}
+        {metrics?.sample ?? 0}; reliability: {outlook.reliability}. This is
+        statistics from stored candles, not advice or a guarantee.
+        {metrics &&
+          metrics.accuracy !== null &&
+          metrics.majorityRate !== null &&
+          metrics.accuracy <= metrics.majorityRate && (
+            <>
+              {" "}
+              <strong>
+                Accuracy does not beat the {metrics.majorityRate.toFixed(1)}%
+                always-one-class baseline, so the model has no demonstrated
+                skill here.
+              </strong>
+            </>
+          )}
+      </Notice>
+
+      <div className="ai-prob">
+        <div className="ai-prob-bar">
+          <span
+            style={{
+              width: `${Math.min(100, Math.max(0, probability))}%`,
+            }}
+          />
+        </div>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <span className="muted tiny">0% bearish</span>
+          <Badge
+            tone={
+              outlook.direction === "bullish"
+                ? "good"
+                : outlook.direction === "bearish"
+                  ? "bad"
+                  : "neutral"
+            }
+          >
+            {outlook.direction}
+          </Badge>
+          <span className="muted tiny">100% bullish</span>
+        </div>
+      </div>
+
+      <MiniStats
+        items={[
+          { label: "Probability", value: `${probability.toFixed(1)}%` },
+          { label: "Base rate", value: `${base.toFixed(1)}%` },
+          {
+            label: "Edge",
+            value: `${edge >= 0 ? "+" : ""}${edge.toFixed(1)} pp`,
+            tone: edge >= 0 ? "up" : "down",
+          },
+          {
+            label: "Walk-forward accuracy",
+            value:
+              metrics?.accuracy === null || metrics?.accuracy === undefined
+                ? "—"
+                : `${metrics.accuracy.toFixed(1)}%`,
+            hint:
+              metrics?.majorityRate === null || metrics?.majorityRate === undefined
+                ? `n=${metrics?.sample ?? 0}`
+                : `vs ${metrics.majorityRate.toFixed(1)}% baseline`,
+          },
+          {
+            label: "Majority baseline",
+            value:
+              metrics?.majorityRate === null ||
+              metrics?.majorityRate === undefined
+                ? "—"
+                : `${metrics.majorityRate.toFixed(1)}%`,
+            hint: "always one class",
+          },
+          {
+            label: "AUC",
+            value:
+              metrics?.auc === null || metrics?.auc === undefined
+                ? "—"
+                : metrics.auc.toFixed(1),
+            hint: "50 = no skill",
+          },
+          {
+            label: "Brier",
+            value:
+              metrics?.brier === null || metrics?.brier === undefined
+                ? "—"
+                : metrics.brier.toFixed(3),
+            hint: "lower is better",
+          },
+        ]}
+      />
+
+      <div className="grid two">
+        <div>
+          <span className="chart-panel-title">Expected range</span>
+          {outlook.expectedRange ? (
+            <p>
+              <strong>
+                {formatNumber(outlook.expectedRange.low)} –{" "}
+                {formatNumber(outlook.expectedRange.high)}
+              </strong>
+              <br />
+              <span className="muted small">{outlook.expectedRange.basis}</span>
+            </p>
+          ) : (
+            <p className="muted">Unavailable</p>
+          )}
+          <span className="chart-panel-title">Reference geometry</span>
+          {outlook.referenceLevels ? (
+            <p>
+              <strong>
+                Stop {formatNumber(outlook.referenceLevels.stop)} · Target{" "}
+                {formatNumber(outlook.referenceLevels.target)}
+              </strong>
+              <br />
+              <span className="muted small">
+                {outlook.referenceLevels.basis}
+              </span>
+            </p>
+          ) : (
+            <p className="muted">No directional setup</p>
+          )}
+        </div>
+        <div>
+          <span className="chart-panel-title">What moved the probability</span>
+          <div className="ai-contrib">
+            {outlook.contributions.slice(0, 8).map((item) => (
+              <div className="ai-contrib-row" key={item.name}>
+                <span>{item.name}</span>
+                <div
+                  className={`ai-bar ${item.contribution < 0 ? "negative" : ""}`}
+                >
+                  <span
+                    style={{
+                      width: `${(Math.abs(item.contribution) / maxContribution) * 100}%`,
+                    }}
+                  />
+                </div>
+                <span className="right muted">
+                  {item.contribution >= 0 ? "+" : ""}
+                  {item.contribution.toFixed(2)}
+                </span>
+              </div>
+            ))}
+          </div>
+          <p className="muted tiny">
+            Log-odds contribution of the standardised feature at the latest
+            close. It explains the model, not the market.
+          </p>
+        </div>
+      </div>
+
+      {metrics && metrics.calibration.length > 0 && (
+        <div>
+          <span className="chart-panel-title">Calibration</span>
+          <div className="table-scroll short">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Predicted bin</th>
+                  <th className="right">Count</th>
+                  <th className="right">Mean predicted</th>
+                  <th className="right">Actual up-rate</th>
+                </tr>
+              </thead>
+              <tbody>
+                {metrics.calibration.map((bin) => (
+                  <tr key={`${bin.low}-${bin.high}`}>
+                    <td>
+                      {Math.round(bin.low * 100)}–{Math.round(bin.high * 100)}%
+                    </td>
+                    <td className="right">{bin.count}</td>
+                    <td className="right">{bin.predicted.toFixed(1)}%</td>
+                    <td
+                      className={
+                        bin.actual >= bin.predicted
+                          ? "right tone-up"
+                          : "right tone-down"
+                      }
+                    >
+                      {bin.actual.toFixed(1)}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <p className="muted small">{outlook.note}</p>
+    </div>
+  );
+}
+
+const HISTORY_SYSTEMS: Array<{ value: SetupSystem; label: string }> = [
+  { value: "chart-pattern", label: "Chart patterns" },
+  { value: "smc", label: "SMC / ICT" },
+  { value: "vsa", label: "VSA" },
+  { value: "wyckoff", label: "Wyckoff" },
+  { value: "divergence", label: "Divergence" },
+  { value: "mean-reversion", label: "Mean reversion" },
+  { value: "turtle", label: "Turtle / Donchian" },
+  { value: "price-action", label: "Price action" },
+  { value: "momentum", label: "Momentum" },
+];
+
+function signalStat(
+  history: SetupHistory,
+  horizon: number,
+): {
+  winRate: string;
+  sample: number;
+  ci: string;
+  avgReturn: number | null;
+  avgMfe: number | null;
+  avgMae: number | null;
+} | null {
+  const stats = history.stats.find((item) => item.horizon === horizon);
+  if (!stats || stats.sample === 0) return null;
+  return {
+    winRate:
+      stats.winRate === null ? "—" : `${stats.winRate.toFixed(1)}%`,
+    sample: stats.sample,
+    ci:
+      stats.winRateLow === null || stats.winRateHigh === null
+        ? "—"
+        : `${stats.winRateLow.toFixed(1)}–${stats.winRateHigh.toFixed(1)}%`,
+    avgReturn: stats.avgReturn,
+    avgMfe: stats.avgMfe,
+    avgMae: stats.avgMae,
+  };
+}
+
+function SignalHistoryPanel({ candles }: { candles: Candle[] }) {
+  const [system, setSystem] = useState<SetupSystem>("chart-pattern");
+  const [bias, setBias] = useState<"all" | SetupBias>("all");
+  const history = useMemo<SetupHistory | null>(
+    () =>
+      candles.length >= 60
+        ? setupHistory(candles, system, {
+            ...(bias === "all" ? {} : { bias }),
+          })
+        : null,
+    [candles, system, bias],
+  );
+  if (!history) return <EmptyState title="Needs at least 60 sessions" />;
+  const five = signalStat(history, 5);
+  const ten = signalStat(history, 10);
+  const twenty = signalStat(history, 20);
+  const rows = [...history.signals].reverse().slice(0, 60);
+
+  return (
+    <div className="stack">
+      <div className="filters">
+        <label>
+          <span>Setup system</span>
+          <select
+            value={system}
+            onChange={(event) => setSystem(event.target.value as SetupSystem)}
+          >
+            {HISTORY_SYSTEMS.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Direction</span>
+          <select
+            value={bias}
+            onChange={(event) =>
+              setBias(event.target.value as "all" | SetupBias)
+            }
+          >
+            <option value="all">All signals</option>
+            <option value="bullish">Bullish only</option>
+            <option value="bearish">Bearish only</option>
+          </select>
+        </label>
+      </div>
+
+      <MiniStats
+        items={[
+          { label: "Signals", value: history.signals.length },
+          {
+            label: "5-session win",
+            value: five?.winRate ?? "—",
+            hint: five
+              ? `n=${five.sample} · 95% CI ${five.ci}`
+              : "no completed sample",
+          },
+          {
+            label: "5-session avg",
+            value: <Delta value={five?.avgReturn ?? null} />,
+            hint: "directional, gross",
+          },
+          {
+            label: "10-session win",
+            value: ten?.winRate ?? "—",
+            hint: ten ? `n=${ten.sample} · CI ${ten.ci}` : "no sample",
+          },
+          {
+            label: "20-session win",
+            value: twenty?.winRate ?? "—",
+            hint: twenty ? `n=${twenty.sample}` : "no sample",
+          },
+          {
+            label: "Avg MFE / MAE 5",
+            value: `${formatNumber(five?.avgMfe, 1)} / ${formatNumber(five?.avgMae, 1)}`,
+            hint: "percent",
+          },
+        ]}
+      />
+
+      {rows.length === 0 ? (
+        <EmptyState title="No signals for this system in the stored history" />
+      ) : (
+        <div className="table-scroll tall">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>Signal</th>
+                <th>Bias</th>
+                <th className="right">Close</th>
+                <th className="right">+5</th>
+                <th className="right">+10</th>
+                <th className="right">MFE / MAE 5</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((signal) => {
+                const outcome5 = signal.outcomes.find(
+                  (outcome) => outcome.horizon === 5,
+                );
+                const outcome10 = signal.outcomes.find(
+                  (outcome) => outcome.horizon === 10,
+                );
+                return (
+                  <tr key={`${signal.label}-${signal.index}`}>
+                    <td className="muted">
+                      {signal.timestamp.slice(0, 10)}
+                    </td>
+                    <td>{signal.label}</td>
+                    <td>
+                      <Badge
+                        tone={signal.bias === "bullish" ? "good" : "bad"}
+                      >
+                        {signal.bias}
+                      </Badge>
+                    </td>
+                    <td className="right">{formatNumber(signal.close)}</td>
+                    <td className="right">
+                      <Delta value={outcome5?.directionalReturn ?? null} />
+                    </td>
+                    <td className="right">
+                      <Delta value={outcome10?.directionalReturn ?? null} />
+                    </td>
+                    <td className="right muted">
+                      {outcome5
+                        ? `${outcome5.mfe.toFixed(1)} / ${outcome5.mae.toFixed(1)}`
+                        : "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <p className="muted small">
+        {history.note} A signal is dated on the close that made it visible;
+        later data is what actually happened, not a prediction. The 95%
+        interval is a Wilson band, so a short sample stays visibly wide.
+      </p>
+    </div>
+  );
+}
+
+function ChartPatternPanel({
+  candles,
+  patterns,
+}: {
+  candles: Candle[];
+  patterns: ChartPatternHit[];
+}) {
+  const sorted = useMemo(
+    () => [...candles].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
+    [candles],
+  );
+  const rows = useMemo(() => [...patterns].reverse(), [patterns]);
+  if (rows.length === 0) {
+    return (
+      <EmptyState title="No chart patterns detected" />
+    );
+  }
+  const count = (status: string) =>
+    rows.filter((pattern) => pattern.status === status).length;
+  return (
+    <div className="stack">
+      <MiniStats
+        items={[
+          { label: "Confirmed", value: count("confirmed"), tone: "up" },
+          { label: "Forming", value: count("forming") },
+          { label: "Failed", value: count("failed"), tone: "down" },
+          {
+            label: "Reversal",
+            value: rows.filter((pattern) => pattern.category === "reversal").length,
+          },
+          {
+            label: "Continuation",
+            value: rows.filter((pattern) => pattern.category === "continuation").length,
+          },
+        ]}
+      />
+      <div className="table-scroll tall">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Last pivot</th>
+              <th>Pattern</th>
+              <th>Type</th>
+              <th>Bias</th>
+              <th>Status</th>
+              <th className="right">Neckline</th>
+              <th className="right">Measured move</th>
+              <th className="right">Confidence</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((pattern) => (
+              <tr key={`${pattern.type}-${pattern.endIndex}`}>
+                <td className="muted">
+                  {sorted[pattern.endIndex]?.timestamp.slice(0, 10) ?? "—"}
+                </td>
+                <td>
+                  <strong>{pattern.name}</strong>
+                  <div className="cell-sub muted tiny">{pattern.description}</div>
+                </td>
+                <td className="muted">{pattern.category}</td>
+                <td>
+                  <Badge
+                    tone={
+                      pattern.bias === "bullish"
+                        ? "good"
+                        : pattern.bias === "bearish"
+                          ? "bad"
+                          : "neutral"
+                    }
+                  >
+                    {pattern.bias}
+                  </Badge>
+                </td>
+                <td>
+                  <Badge
+                    tone={
+                      pattern.status === "confirmed"
+                        ? "good"
+                        : pattern.status === "failed"
+                          ? "bad"
+                          : "warn"
+                    }
+                  >
+                    {pattern.status}
+                  </Badge>
+                </td>
+                <td className="right">{formatNumber(pattern.neckline)}</td>
+                <td className="right">{formatNumber(pattern.target)}</td>
+                <td className="right">
+                  {Math.round(pattern.confidence * 100)}%
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small">
+        Patterns are fitted to confirmed fractal pivots. The measured move is
+        the textbook height projection, not a forecast; a forming pattern can
+        still fail.
+      </p>
+    </div>
+  );
+}
+
+function SmartMoneyPanel({
+  candles,
+  smc,
+  wyckoff,
+}: {
+  candles: Candle[];
+  smc: SmcAnalysis | null;
+  wyckoff: WyckoffAnalysis | null;
+}) {
+  const sorted = useMemo(
+    () => [...candles].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
+    [candles],
+  );
+  if (!smc) return <EmptyState title="Needs at least 30 sessions" />;
+  const range = smc.dealingRange;
+  const openBlocks = smc.orderBlocks.filter((block) => !block.invalidated);
+  const openGaps = smc.fairValueGaps.filter((gap) => !gap.filled);
+  const openPools = smc.liquidityPools.filter((pool) => !pool.swept);
+
+  return (
+    <div className="stack">
+      <MiniStats
+        items={[
+          {
+            label: "Wyckoff phase",
+            value:
+              wyckoff && wyckoff.phase !== "unknown" ? wyckoff.phase : "—",
+            hint: wyckoff ? `${Math.round(wyckoff.confidence * 100)}% fit` : "needs history",
+          },
+          {
+            label: "Order blocks",
+            value: openBlocks.length,
+            hint: `${smc.orderBlocks.filter((block) => !block.mitigated).length} fresh`,
+          },
+          {
+            label: "Fair-value gaps",
+            value: openGaps.length,
+            hint: `${smc.fairValueGaps.length} total`,
+          },
+          {
+            label: "Liquidity pools",
+            value: openPools.length,
+            hint: `${smc.liquidityPools.length} total`,
+          },
+          { label: "Sweeps", value: smc.sweeps.length },
+        ]}
+      />
+
+      {range ? (
+        <div className="table-scroll short">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Dealing range</th>
+                <th className="right">Price</th>
+                <th>Read</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Range high</td>
+                <td className="right">{formatNumber(range.high)}</td>
+                <td className="muted">Premium above equilibrium</td>
+              </tr>
+              <tr>
+                <td>Equilibrium 50%</td>
+                <td className="right">{formatNumber(range.equilibrium)}</td>
+                <td className="muted">Midpoint</td>
+              </tr>
+              <tr>
+                <td>Range low</td>
+                <td className="right">{formatNumber(range.low)}</td>
+                <td className="muted">Discount below equilibrium</td>
+              </tr>
+              <tr>
+                <td>OTE buy 62–79%</td>
+                <td className="right">
+                  {formatNumber(range.oteBuyLow)} – {formatNumber(range.oteBuyHigh)}
+                </td>
+                <td className="muted">Discount entry band</td>
+              </tr>
+              <tr>
+                <td>OTE sell 62–79%</td>
+                <td className="right">
+                  {formatNumber(range.oteSellLow)} – {formatNumber(range.oteSellHigh)}
+                </td>
+                <td className="muted">Premium entry band</td>
+              </tr>
+              <tr>
+                <td>Last close position</td>
+                <td className="right">{Math.round(range.position * 100)}%</td>
+                <td>
+                  <Badge
+                    tone={
+                      range.zone === "premium"
+                        ? "bad"
+                        : range.zone === "discount"
+                          ? "good"
+                          : "neutral"
+                    }
+                  >
+                    {range.zone}
+                  </Badge>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <EmptyState title="Dealing range unavailable" />
+      )}
+
+      <div className="table-scroll short">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Kind</th>
+              <th>Formed</th>
+              <th>Origin</th>
+              <th className="right">Zone</th>
+              <th className="right">Strength</th>
+              <th>State</th>
+            </tr>
+          </thead>
+          <tbody>
+            {openBlocks.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="muted">
+                  No un-invalidated order blocks in the scan.
+                </td>
+              </tr>
+            ) : (
+              openBlocks
+                .slice(-12)
+                .reverse()
+                .map((block) => (
+                  <tr key={`${block.candleIndex}-${block.kind}`}>
+                    <td>
+                      <Badge tone={block.kind === "bullish" ? "good" : "bad"}>
+                        {block.kind}
+                      </Badge>
+                    </td>
+                    <td className="muted">
+                      {sorted[block.candleIndex]?.timestamp.slice(0, 10) ?? "—"}
+                    </td>
+                    <td className="muted">displacement</td>
+                    <td className="right">
+                      {formatNumber(block.low)} – {formatNumber(block.high)}
+                    </td>
+                    <td className="right">{block.strength.toFixed(1)}× ATR</td>
+                    <td>
+                      {block.mitigated ? (
+                        <Badge tone="warn">mitigated</Badge>
+                      ) : (
+                        <Badge tone="good">fresh</Badge>
+                      )}
+                    </td>
+                  </tr>
+                ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="table-scroll short">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Kind</th>
+              <th>Session</th>
+              <th>Origin</th>
+              <th className="right">Gap</th>
+              <th className="right">Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            {openGaps.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="muted">
+                  No unfilled three-candle imbalances.
+                </td>
+              </tr>
+            ) : (
+              openGaps
+                .slice(-12)
+                .reverse()
+                .map((gap) => (
+                  <tr key={`${gap.index}-${gap.kind}`}>
+                    <td>
+                      <Badge tone={gap.kind === "bullish" ? "good" : "bad"}>
+                        {gap.kind}
+                      </Badge>
+                    </td>
+                    <td className="muted">
+                      {sorted[gap.index]?.timestamp.slice(0, 10) ?? "—"}
+                    </td>
+                    <td className="muted">3-candle imbalance</td>
+                    <td className="right">
+                      {formatNumber(gap.low)} – {formatNumber(gap.high)}
+                    </td>
+                    <td className="right">{gap.sizePct.toFixed(2)}%</td>
+                  </tr>
+                ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="table-scroll short">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Side</th>
+              <th>Type</th>
+              <th className="right">Price</th>
+              <th className="right">Touches</th>
+              <th>State</th>
+            </tr>
+          </thead>
+          <tbody>
+            {openPools.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="muted">
+                  No unswept equal highs/lows in the scan.
+                </td>
+              </tr>
+            ) : (
+              openPools
+                .slice(-12)
+                .reverse()
+                .map((pool) => (
+                  <tr key={`${pool.kind}-${pool.price}`}>
+                    <td>
+                      <Badge tone={pool.kind === "buy-side" ? "bad" : "good"}>
+                        {pool.kind}
+                      </Badge>
+                    </td>
+                    <td className="muted">equal {pool.kind === "buy-side" ? "highs" : "lows"}</td>
+                    <td className="right">{formatNumber(pool.price)}</td>
+                    <td className="right">{pool.indexes.length}</td>
+                    <td>
+                      <Badge tone="good">unswept</Badge>
+                    </td>
+                  </tr>
+                ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="table-scroll short">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Type</th>
+              <th>Session</th>
+              <th>Read</th>
+              <th>Direction</th>
+              <th className="right">Level</th>
+            </tr>
+          </thead>
+          <tbody>
+            {smc.structure.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="muted">
+                  No BOS/CHoCH in the scan.
+                </td>
+              </tr>
+            ) : (
+              smc.structure
+                .slice(-12)
+                .reverse()
+                .map((event, index) => (
+                  <tr key={`${event.index}-${event.type}-${index}`}>
+                    <td>
+                      <Badge tone={event.direction === "bullish" ? "good" : "bad"}>
+                        {event.type}
+                      </Badge>
+                    </td>
+                    <td className="muted">
+                      {sorted[event.index]?.timestamp.slice(0, 10) ?? "—"}
+                    </td>
+                    <td className="muted">
+                      {event.type === "BOS" ? "break of structure" : "change of character"}
+                    </td>
+                    <td className="muted">{event.direction}</td>
+                    <td className="right">{formatNumber(event.level)}</td>
+                  </tr>
+                ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <p className="muted small">
+        Smart-money zones are geometric readings of past candles: the last
+        opposing candle before a displacement, a three-candle imbalance, equal
+        highs/lows and the current dealing range. They describe structure, not
+        a forecast or a recommendation.
+      </p>
     </div>
   );
 }

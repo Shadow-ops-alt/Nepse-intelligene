@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MarketDataProvider, RuntimePolicy } from "@stock/core";
 import type { PersonalStore } from "@stock/store";
@@ -65,6 +65,8 @@ export interface PersonalRefreshResult {
   bulk: BulkResult | null;
   details: CompanyDetailsResult | null;
   sync: SyncResult;
+  /** Consistent SQLite backup written before the import, if it succeeded. */
+  backupPath: string | null;
   /** Post-import checks; null if the checks themselves could not run. */
   validation: ImportValidationReport | null;
   warnings: string[];
@@ -72,6 +74,47 @@ export interface PersonalRefreshResult {
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+const MAX_BACKUPS = 5;
+
+/**
+ * A consistent point-in-time backup before the day's first import. The app
+ * promises not to destroy client data; a failed import can still be recovered
+ * by restoring the newest `pre-refresh-*.db`. One backup per calendar day keeps
+ * the disk cost bounded even though the post-close retry window can run several
+ * times. If the backup itself fails (for example, the disk is full), the
+ * refresh aborts rather than writing without a safety net.
+ */
+export function backupBeforeRefresh(
+  store: PersonalStore,
+  dataDir: string,
+  now: Date,
+): string {
+  const directory = join(dataDir, "backups");
+  mkdirSync(directory, { recursive: true });
+  const stamp = now.toISOString().slice(0, 10).replaceAll("-", "");
+  const target = join(directory, `pre-refresh-${stamp}.db`);
+  if (existsSync(target)) return target;
+  try {
+    store.backupTo(target);
+  } catch (error) {
+    throw new Error(`pre-refresh backup failed: ${message(error)}`);
+  }
+  try {
+    const backups = readdirSync(directory)
+      .filter((name) => /^pre-refresh-.*\.db$/.test(name))
+      .sort();
+    for (const name of backups.slice(
+      0,
+      Math.max(0, backups.length - MAX_BACKUPS),
+    )) {
+      rmSync(join(directory, name), { force: true });
+    }
+  } catch {
+    // Retention is best effort; the newest backup is already on disk.
+  }
+  return target;
 }
 
 function today(now: Date): string {
@@ -180,6 +223,8 @@ export async function runPersonalRefresh(
   }
 
   options.onPhase?.("sync");
+  options.onProgress?.("backing up the local database");
+  const backupPath = backupBeforeRefresh(options.store, options.dataDir, now);
   options.onProgress?.("importing into the local database");
   const files = [
     ...archive.files,
@@ -197,6 +242,10 @@ export async function runPersonalRefresh(
     to,
     files: uniqueFiles,
     dataDir: options.dataDir,
+    quarantinePath: join(
+      reportsDir,
+      `quarantine-${now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}.csv`,
+    ),
     onProgress: (line) => options.onProgress?.(line),
   });
   warnings.push(...sync.warnings);
@@ -233,6 +282,7 @@ export async function runPersonalRefresh(
     bulk,
     details,
     sync,
+    backupPath,
     validation,
     warnings,
   };

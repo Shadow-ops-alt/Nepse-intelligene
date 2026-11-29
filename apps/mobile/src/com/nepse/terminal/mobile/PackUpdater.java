@@ -49,10 +49,18 @@ public final class PackUpdater {
     public static final class UpdateInfo {
         public final String url;
         public final String version;
+        /** Data build id such as 0.7.0+2026-11-27. */
+        public final String build;
+        public final String latestSession;
+        public final String generatedAt;
 
-        UpdateInfo(String url, String version) {
+        UpdateInfo(String url, String version, String build,
+                   String latestSession, String generatedAt) {
             this.url = url;
             this.version = version;
+            this.build = build;
+            this.latestSession = latestSession;
+            this.generatedAt = generatedAt;
         }
     }
 
@@ -116,6 +124,12 @@ public final class PackUpdater {
             if (source == null) source = manifest;
             String version = textOf(source, "version");
             if (version.isEmpty()) version = textOf(manifest, "version");
+            String build = textOf(source, "build");
+            if (build.isEmpty()) build = textOf(manifest, "build");
+            String latestSession = textOf(source, "latestSession");
+            if (latestSession.isEmpty()) latestSession = textOf(manifest, "latestSession");
+            String generatedAt = textOf(source, "generatedAt");
+            if (generatedAt.isEmpty()) generatedAt = textOf(manifest, "generatedAt");
 
             String candidate = firstText(source,
                     "downloadUrl", "zipUrl", "url", "zip", "archive", "asset",
@@ -142,7 +156,7 @@ public final class PackUpdater {
             if (!isHttpUrl(resolved)) {
                 throw new IOException("The pack manifest URL is not http(s)");
             }
-            return new UpdateInfo(resolved, version);
+            return new UpdateInfo(resolved, version, build, latestSession, generatedAt);
         } finally {
             if (connection != null) connection.disconnect();
         }

@@ -86,6 +86,41 @@ const STRATEGIES: Array<{
     label: "Buy and hold",
     rule: "Buy at the first eligible open and hold to the end of the window.",
   },
+  {
+    value: "chartPattern",
+    label: "Chart-pattern breakout",
+    rule: "Enter on a confirmed bullish pattern breakout, exit on a confirmed bearish one.",
+  },
+  {
+    value: "smc",
+    label: "SMC / ICT",
+    rule: "Long after a bullish sweep, order-block retest or BOS; flat on the bearish mirror.",
+  },
+  {
+    value: "vsa",
+    label: "VSA",
+    rule: "Long on stopping volume, spring, no-supply or a held test; flat on upthrust or no-demand.",
+  },
+  {
+    value: "priceAction",
+    label: "Price action BOS/CHoCH",
+    rule: "Long on a bullish break of structure or change of character; flat on the bearish mirror.",
+  },
+  {
+    value: "turtle",
+    label: "Turtle 55/20",
+    rule: "Enter on a close above the prior 55-session high, exit on a close below the prior 20-session low.",
+  },
+  {
+    value: "momentum",
+    label: "Momentum (MACD)",
+    rule: "Long after the MACD line crosses above its signal; flat on the cross down.",
+  },
+  {
+    value: "meanReversion",
+    label: "Mean reversion (RSI)",
+    rule: "Enter when RSI crosses up through 30; exit when it crosses down through 70.",
+  },
 ];
 
 function isoDay(date: Date): string {

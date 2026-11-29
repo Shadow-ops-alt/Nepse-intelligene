@@ -75,6 +75,10 @@ export interface RefreshSummary {
   bulkFailures: number;
   detailsFailures: number;
   warnings: number;
+  /** Pre-import database backup, when one was written. */
+  backupPath?: string | null;
+  /** Candle rows rejected by the import guard. */
+  quarantinedCandles?: number;
   /** True when the archive came from the cached checkout. */
   cached?: boolean;
   /** Plain-language note when cached data was used. */
@@ -94,6 +98,7 @@ export interface RefreshStatus {
   nextCheckAt: string | null;
   consecutiveFailures: number;
   intervalMinutes: number;
+  scheduleMode: "interval" | "market";
   commit: string | null;
   latestSession: string | null;
   detailsEnabled: boolean;
@@ -573,6 +578,65 @@ export interface CandlesResponse {
   candles: Candle[];
   provenance: Provenance | null;
   dataState: DataStateSummary;
+  adjustment?: {
+    classification: "DERIVED";
+    applied: number;
+    unresolved: number;
+    validation: { ok: boolean; issues: string[]; warnings: string[] };
+  } | null;
+}
+
+export interface AiOutlookResponse {
+  providerId: string;
+  symbol: string;
+  outlook: {
+    available: boolean;
+    reason: string | null;
+    symbol: string;
+    asOf: string | null;
+    horizon: number;
+    probability: number | null;
+    baseRate: number | null;
+    edge: number | null;
+    direction: "bullish" | "bearish" | "neutral";
+    expectedRange: {
+      low: number;
+      high: number;
+      horizon: number;
+      basis: string;
+    } | null;
+    referenceLevels: {
+      stop: number;
+      target: number;
+      basis: string;
+    } | null;
+    contributions: Array<{
+      name: string;
+      value: number;
+      contribution: number;
+    }>;
+    metrics: {
+      sample: number;
+      accuracy: number | null;
+      baseRate: number | null;
+      majorityRate: number | null;
+      auc: number | null;
+      brier: number | null;
+      logLoss: number | null;
+      calibration: Array<{
+        low: number;
+        high: number;
+        count: number;
+        predicted: number;
+        actual: number;
+      }>;
+    } | null;
+    reliability: "insufficient" | "weak" | "low" | "moderate" | "good";
+    sample: number;
+    note: string;
+  };
+  provenance: Provenance | null;
+  dataState: DataStateSummary;
 }
 
 export interface AnalysisResponse {
@@ -812,7 +876,14 @@ export type BacktestStrategyKind =
   | "rsi"
   | "macd"
   | "breakout"
-  | "buyAndHold";
+  | "buyAndHold"
+  | "chartPattern"
+  | "smc"
+  | "vsa"
+  | "priceAction"
+  | "turtle"
+  | "momentum"
+  | "meanReversion";
 
 export interface BacktestCoverageAction {
   type: string;

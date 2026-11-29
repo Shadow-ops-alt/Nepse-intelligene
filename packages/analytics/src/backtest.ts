@@ -30,6 +30,7 @@ import {
   type ActionApplication,
   type ResolvedCorporateAction,
 } from "./adjust";
+import { collectSetupSignals, type SetupSignal, type SetupSystem } from "./setupHistory";
 
 const DAY_MS = 86_400_000;
 
@@ -43,7 +44,14 @@ export type StrategyKind =
   | "rsi"
   | "macd"
   | "breakout"
-  | "buyAndHold";
+  | "buyAndHold"
+  | "chartPattern"
+  | "smc"
+  | "vsa"
+  | "priceAction"
+  | "turtle"
+  | "momentum"
+  | "meanReversion";
 
 export interface StrategyConfig {
   kind: StrategyKind;
@@ -317,10 +325,19 @@ export function normalizeStrategy(config: StrategyConfig): NormalizedStrategy {
     kind !== "rsi" &&
     kind !== "macd" &&
     kind !== "breakout" &&
-    kind !== "buyAndHold"
+    kind !== "buyAndHold" &&
+    kind !== "chartPattern" &&
+    kind !== "smc" &&
+    kind !== "vsa" &&
+    kind !== "priceAction" &&
+    kind !== "turtle" &&
+    kind !== "momentum" &&
+    kind !== "meanReversion"
   ) {
     throw new RangeError(`unknown strategy "${String(kind)}"`);
   }
+  const defaultEntryLookback = kind === "turtle" ? 55 : 20;
+  const defaultExitLookback = kind === "turtle" ? 20 : 10;
   const normalized: NormalizedStrategy = {
     kind,
     fastPeriod: integerAtLeast(config.fastPeriod ?? 20, "fastPeriod", 1),
@@ -332,12 +349,12 @@ export function normalizeStrategy(config: StrategyConfig): NormalizedStrategy {
     macdSlow: integerAtLeast(config.macdSlow ?? 26, "macdSlow", 1),
     macdSignal: integerAtLeast(config.macdSignal ?? 9, "macdSignal", 1),
     breakoutEntryLookback: integerAtLeast(
-      config.breakoutEntryLookback ?? 20,
+      config.breakoutEntryLookback ?? defaultEntryLookback,
       "breakoutEntryLookback",
       1,
     ),
     breakoutExitLookback: integerAtLeast(
-      config.breakoutExitLookback ?? 10,
+      config.breakoutExitLookback ?? defaultExitLookback,
       "breakoutExitLookback",
       1,
     ),
@@ -446,37 +463,70 @@ function targetsFor(
     return targets;
   }
 
-  // breakout: close above the prior N-session high enters, close below the
-  // prior M-session low exits. The lookback excludes the current bar.
-  let long = false;
-  for (let index = 0; index < count; index += 1) {
-    if (!long && index >= strategy.breakoutEntryLookback) {
-      let priorHigh = -Infinity;
-      for (
-        let offset = index - strategy.breakoutEntryLookback;
-        offset < index;
-        offset += 1
-      ) {
-        priorHigh = Math.max(priorHigh, bars[offset]?.high ?? -Infinity);
+  const setupTargets = (system: SetupSystem): Target[] =>
+    targetsFromSignals(count, collectSetupSignals(bars, system));
+  if (strategy.kind === "chartPattern") return setupTargets("chart-pattern");
+  if (strategy.kind === "smc") return setupTargets("smc");
+  if (strategy.kind === "vsa") return setupTargets("vsa");
+  if (strategy.kind === "priceAction") return setupTargets("price-action");
+  if (strategy.kind === "momentum") return setupTargets("momentum");
+  if (strategy.kind === "meanReversion") return setupTargets("mean-reversion");
+
+  // breakout / turtle: close above the prior N-session high enters, close
+  // below the prior M-session low exits. The lookback excludes the current bar.
+  if (strategy.kind === "breakout" || strategy.kind === "turtle") {
+    let long = false;
+    for (let index = 0; index < count; index += 1) {
+      if (!long && index >= strategy.breakoutEntryLookback) {
+        let priorHigh = -Infinity;
+        for (
+          let offset = index - strategy.breakoutEntryLookback;
+          offset < index;
+          offset += 1
+        ) {
+          priorHigh = Math.max(priorHigh, bars[offset]?.high ?? -Infinity);
+        }
+        const close = closes[index];
+        if (close !== undefined && Number.isFinite(priorHigh) && close > priorHigh) {
+          long = true;
+        }
       }
-      const close = closes[index];
-      if (close !== undefined && Number.isFinite(priorHigh) && close > priorHigh) {
-        long = true;
+      if (long && index >= strategy.breakoutExitLookback) {
+        let priorLow = Infinity;
+        for (
+          let offset = index - strategy.breakoutExitLookback;
+          offset < index;
+          offset += 1
+        ) {
+          priorLow = Math.min(priorLow, bars[offset]?.low ?? Infinity);
+        }
+        const close = closes[index];
+        if (close !== undefined && Number.isFinite(priorLow) && close < priorLow) {
+          long = false;
+        }
       }
+      targets[index] = long ? "long" : "flat";
     }
-    if (long && index >= strategy.breakoutExitLookback) {
-      let priorLow = Infinity;
-      for (
-        let offset = index - strategy.breakoutExitLookback;
-        offset < index;
-        offset += 1
-      ) {
-        priorLow = Math.min(priorLow, bars[offset]?.low ?? Infinity);
-      }
-      const close = closes[index];
-      if (close !== undefined && Number.isFinite(priorLow) && close < priorLow) {
-        long = false;
-      }
+  }
+  return targets;
+}
+
+/**
+ * Turns a chronological signal list into desired exposure: a bullish signal
+ * opens a long, a bearish signal goes flat. NEPSE delivery has no short leg, so
+ * a bearish setup is an exit, not a short position.
+ */
+function targetsFromSignals(
+  count: number,
+  signals: readonly SetupSignal[],
+): Target[] {
+  const targets = new Array<Target>(count).fill("flat");
+  let long = false;
+  let pointer = 0;
+  for (let index = 0; index < count; index += 1) {
+    while (pointer < signals.length && signals[pointer]!.index <= index) {
+      long = signals[pointer]!.bias === "bullish";
+      pointer += 1;
     }
     targets[index] = long ? "long" : "flat";
   }

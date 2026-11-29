@@ -107,7 +107,27 @@ deliberate: an approximated ex-date makes a wrong backtest look reliable.
 - `macd`: long while the MACD line is above its signal line.
 - `breakout`: long on a close above the prior N-session high; flat on a close
   below the prior M-session low.
+- `turtle`: the same rule with the classic 55-session entry and 20-session exit
+  defaults (overridable).
 - `buyAndHold`: long from the first eligible open.
+- `chartPattern`: long after a confirmed bullish chart-pattern breakout; flat
+  after a confirmed bearish one. Only confirmed patterns trade; forming patterns
+  are ignored.
+- `smc`: long after a bullish sweep, order-block retest or BOS/CHoCH; flat on
+  the bearish mirror.
+- `vsa`: long after stopping volume, spring, no-supply or a held test; flat on
+  upthrust or no-demand.
+- `priceAction`: long on a bullish BOS/CHoCH; flat on a bearish one.
+- `momentum`: long after the MACD line crosses above its signal; flat on the
+  cross down.
+- `meanReversion`: enter when RSI crosses up through 30; exit when it crosses
+  down through 70.
+
+The new systems are **long/flat only**, because NEPSE delivery has no general
+short leg. A bearish setup is an exit signal, not a short position. Their
+signals come from the same `collectSetupSignals` engine as the Signal Desk and
+the Company → Signal history tab, so the statistics and the backtest describe
+the same events.
 
 Optional stop-loss and take-profit levels are checked intraday against the raw
 bar. On an ex-date the levels are scaled by the action's price factor, so a

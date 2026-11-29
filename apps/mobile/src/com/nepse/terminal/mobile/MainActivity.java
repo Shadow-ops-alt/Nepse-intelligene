@@ -49,11 +49,14 @@ public class MainActivity extends Activity {
             "https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/"
                     + "NEPSE-Terminal-" + APP_VERSION + "-mobile-pack.zip";
     /**
-     * Small JSON manifest published beside the pack zip. It carries the pack
-     * version and the zip URL, so an automatic check costs one small request
-     * instead of downloading the whole pack on every launch.
+     * Small JSON manifest published beside the pack zip. The stable name lets
+     * an installed app keep finding the latest manifest after the app version
+     * changes; the versioned name is a fallback for older release assets.
      */
-    private static final String DEFAULT_PACK_MANIFEST_URL =
+    private static final String STABLE_PACK_MANIFEST_URL =
+            "https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/"
+                    + "NEPSE-Terminal-mobile-pack.json";
+    private static final String VERSIONED_PACK_MANIFEST_URL =
             "https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/"
                     + "NEPSE-Terminal-" + APP_VERSION + "-mobile-pack.json";
     private static final long PACK_UPDATE_INITIAL_DELAY_MS = 4_000L;
@@ -307,6 +310,7 @@ public class MainActivity extends Activity {
         }
         StringBuilder text = new StringBuilder();
         text.append("Version: ").append(manifest.optString("version", "unknown")).append('\n');
+        text.append("Build: ").append(manifest.optString("build", "unknown")).append('\n');
         text.append("Generated: ").append(manifest.optString("generatedAt", "unknown"))
                 .append('\n');
         text.append("Latest session: ")
@@ -346,19 +350,60 @@ public class MainActivity extends Activity {
     /**
      * Resolves the pack manifest for automatic and manual checks. Priority:
      * an explicit intent extra (used by the emulator test), the optional
-     * hosted-config value, then the published release manifest.
+     * hosted-config value, then the stable release manifest with the
+     * version-pinned asset as a fallback.
      */
-    private String packManifestUrl() {
+    private String[] packManifestUrls() {
         Intent intent = getIntent();
         String override = intent == null ? null : intent.getStringExtra("packManifestUrl");
         if (override != null && !override.trim().isEmpty()) {
-            return override.trim();
+            return new String[]{override.trim()};
         }
         String hosted = HostedConfig.packManifestUrl(this);
         if (hosted != null && !hosted.isEmpty()) {
-            return hosted;
+            return new String[]{hosted};
         }
-        return DEFAULT_PACK_MANIFEST_URL;
+        return new String[]{STABLE_PACK_MANIFEST_URL, VERSIONED_PACK_MANIFEST_URL};
+    }
+
+    /** Tries each manifest URL in order; returns the first readable one. */
+    private PackUpdater.UpdateInfo resolveFirstManifest() throws java.io.IOException {
+        java.io.IOException last = null;
+        for (String url : packManifestUrls()) {
+            try {
+                return PackUpdater.resolveManifest(url);
+            } catch (java.io.IOException error) {
+                last = error;
+            }
+        }
+        throw last != null ? last
+                : new java.io.IOException("No pack manifest URL is configured");
+    }
+
+    /**
+     * A pack is newer when its data build, latest session, generated timestamp
+     * or version differs. Comparing the app version alone was the bug that made
+     * a refreshed pack look identical to the installed one.
+     */
+    private static boolean isNewerPack(PackUpdater.UpdateInfo info, JSONObject installed) {
+        String installedVersion = installed == null ? "" : installed.optString("version", "");
+        String installedBuild = installed == null ? "" : installed.optString("build", "");
+        String installedSession = installed == null ? "" : installed.optString("latestSession", "");
+        String installedGenerated = installed == null ? "" : installed.optString("generatedAt", "");
+        if (!info.latestSession.isEmpty()
+                && !info.latestSession.equals(installedSession)) {
+            return installedSession.isEmpty()
+                    || info.latestSession.compareTo(installedSession) > 0;
+        }
+        if (!info.generatedAt.isEmpty()
+                && !info.generatedAt.equals(installedGenerated)) {
+            return installedGenerated.isEmpty()
+                    || info.generatedAt.compareTo(installedGenerated) > 0;
+        }
+        if (!info.version.isEmpty() && !info.version.equals(installedVersion)) {
+            return true;
+        }
+        return !info.build.isEmpty() && !info.build.equals(installedBuild);
     }
 
     /**
@@ -370,18 +415,20 @@ public class MainActivity extends Activity {
      */
     private void autoCheckForPackUpdate() {
         if (packUpdateRunning) return;
-        final String manifestUrl = packManifestUrl();
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    final PackUpdater.UpdateInfo info =
-                            PackUpdater.resolveManifest(manifestUrl);
-                    String installed = "";
+                    final PackUpdater.UpdateInfo info = resolveFirstManifest();
                     JSONObject manifest = packStore == null ? null : packStore.manifest();
-                    if (manifest != null) installed = manifest.optString("version", "");
-                    if (info.version.isEmpty() || info.version.equals(installed)) return;
-                    Log.i(TAG, "data pack update available: " + installed + " -> " + info.version);
+                    if (!isNewerPack(info, manifest)) return;
+                    String installed = manifest == null
+                            ? "none"
+                            : manifest.optString("latestSession",
+                                    manifest.optString("version", "unknown"));
+                    Log.i(TAG, "data pack update available: " + installed
+                            + " -> " + (info.latestSession.isEmpty()
+                            ? info.version : info.latestSession));
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
@@ -445,11 +492,12 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             return;
         }
-        final String manifestUrl = packManifestUrl();
-        if (manifestUrl == null) {
-            showUpdateDialog();
-            return;
-        }
+        final JSONObject installedManifest =
+                packStore == null ? null : packStore.manifest();
+        final String installedLabel = installedManifest == null
+                ? "none"
+                : installedManifest.optString("latestSession",
+                        installedManifest.optString("version", "unknown"));
         final AlertDialog progress = new AlertDialog.Builder(this)
                 .setTitle("Data pack update")
                 .setMessage("Checking for a newer data pack")
@@ -461,20 +509,15 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 try {
-                    final PackUpdater.UpdateInfo info =
-                            PackUpdater.resolveManifest(manifestUrl);
-                    String current = "";
-                    JSONObject manifest = packStore == null ? null : packStore.manifest();
-                    if (manifest != null) current = manifest.optString("version", "");
-                    final String currentVersion = current;
+                    final PackUpdater.UpdateInfo info = resolveFirstManifest();
+                    final boolean newer = isNewerPack(info, installedManifest);
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             dismissProgress();
-                            if (!info.version.isEmpty()
-                                    && info.version.equals(currentVersion)) {
+                            if (!newer) {
                                 Toast.makeText(MainActivity.this,
-                                        "Data pack is up to date (v" + currentVersion + ")",
+                                        "Data pack is up to date (data " + installedLabel + ")",
                                         Toast.LENGTH_LONG).show();
                                 return;
                             }

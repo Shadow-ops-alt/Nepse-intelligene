@@ -46,6 +46,8 @@ import { TradePlanPage } from "./pages/TradePlanPage";
 import { JournalPage } from "./pages/JournalPage";
 import { ReconciliationPage } from "./pages/ReconciliationPage";
 import { DataQualityPage } from "./pages/DataQualityPage";
+import { LearnPage } from "./pages/LearnPage";
+import { SignalDeskPage } from "./pages/SignalDeskPage";
 import { useAlerts } from "./alerts";
 
 function useHashRoute(): string {
@@ -111,6 +113,14 @@ const RESEARCH: NavItem[] = [
     key: "4",
   },
   {
+    path: "/signal-desk",
+    label: "Signal desk",
+    title: "Signal desk",
+    crumb: "Ranked setups with liquidity, freshness and corporate-action gates",
+    icon: Icon.Alert,
+    key: "",
+  },
+  {
     path: "/fundamentals",
     label: "Fundamentals",
     title: "Fundamental desk",
@@ -149,6 +159,14 @@ const RESEARCH: NavItem[] = [
     crumb: "Security master with instrument type, sector and status",
     icon: Icon.Companies,
     key: "9",
+  },
+  {
+    path: "/learn",
+    label: "Learn",
+    title: "Trading systems & guides",
+    crumb: "SMC, ICT, Wyckoff, VSA, volume profile, Turtle, patterns, indicators",
+    icon: Icon.Candles,
+    key: "",
   },
 ];
 
@@ -427,6 +445,10 @@ export function App() {
     content = <CompanyPage symbol={symbol} onOpenSymbol={openSymbol} />;
   } else if (page === "companies") {
     content = <CompaniesPage onOpenSymbol={openSymbol} />;
+  } else if (page === "learn") {
+    content = <LearnPage />;
+  } else if (page === "signal-desk") {
+    content = <SignalDeskPage onOpenSymbol={openSymbol} />;
   } else if (page === "screener") {
     content = <ScreenerPage onOpenSymbol={openSymbol} />;
   } else if (page === "portfolio") {

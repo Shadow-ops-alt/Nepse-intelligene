@@ -95,11 +95,11 @@ delete the database or previously valid rows when a refresh fails.
 ### 2. ShareSansar and Merolagani public pages — fetched automatically
 
 These pages fill the datasets the git archive does not publish. The packaged
-desktop app fetches them automatically on launch and every six hours while it
-is open; the developer commands `pnpm personal:details` and
-`pnpm personal:bulk` run the same fetch by hand. Every response is preserved as
-a content-addressed snapshot under `data/source/web/` with its URL, fetch time,
-status and hash.
+desktop app fetches them automatically on launch and after the 15:10 NPT close
+(with retries until the session is published) while it is running; the developer
+commands `pnpm personal:details` and `pnpm personal:bulk` run the same fetch by
+hand. Every response is preserved as a content-addressed snapshot under
+`data/source/web/` with its URL, fetch time, status and hash.
 
 | Source | Datasets | Verified behaviour (2026-11-14) |
 |---|---|---|
@@ -181,8 +181,9 @@ show unavailable rather than invented values.
 ### 6. Update, caching, and failure behaviour
 
 - The packaged app runs `personal:update`, `personal:details` and
-  `personal:bulk` automatically on launch and every six hours while it is open.
-  The commands remain available for developers and for offline operation.
+  `personal:bulk` automatically on launch and after the 15:10 NPT close, with
+  post-close retries until the session appears. The commands remain available
+  for developers and for offline operation.
 - The archive source is a public GitHub repository. The shipped app downloads
   the commit tarball over HTTPS (git is not required); the CLI can fall back to
   a shallow clone/fetch. Web pages use throttled GET/POST with cached responses.

@@ -7,6 +7,7 @@ import {
   type PersonalRefreshResult,
   type RefreshPhase,
 } from "@stock/personal";
+import { isStale, marketCheckDelay } from "./marketSchedule";
 
 /**
  * Background refresh for the packaged desktop app.
@@ -32,6 +33,10 @@ export interface RefreshSummary {
   bulkFailures: number;
   detailsFailures: number;
   warnings: number;
+  /** Pre-import backup written by the refresh pipeline. */
+  backupPath: string | null;
+  /** Candle rows rejected by the import guard. */
+  quarantinedCandles: number;
   /** True when the archive came from the checkout on disk, not a fresh fetch. */
   cached: boolean;
   /** Clear "using cached data" sentence when the remote could not be checked. */
@@ -50,6 +55,8 @@ export interface RefreshStatus {
   nextCheckAt: string | null;
   consecutiveFailures: number;
   intervalMinutes: number;
+  /** "market" checks after the NEPSE close; "interval" uses a fixed timer. */
+  scheduleMode: "interval" | "market";
   commit: string | null;
   latestSession: string | null;
   detailsEnabled: boolean;
@@ -64,8 +71,14 @@ export interface AutoRefreshOptions {
   provider: MarketDataProvider | null;
   policy: RuntimePolicy;
   env?: NodeJS.ProcessEnv;
-  /** Minutes between successful refreshes. Default 360 (six hours). */
+  /** Minutes between successful refreshes in interval mode. Default 360. */
   intervalMinutes?: number;
+  /**
+   * "market" (default in the desktop app) checks after the 15:10 NPT close and
+   * retries until the session is published. "interval" is the fixed timer used
+   * by the library and tests.
+   */
+  scheduleMode?: "interval" | "market";
   /** Delay before the first check after the API starts. Default 8 s. */
   initialDelayMs?: number;
   /** Include the slower profile/fundamentals pass. Default false. */
@@ -161,6 +174,8 @@ function summarize(result: PersonalRefreshResult): RefreshSummary {
     bulkFailures: result.bulk?.failureCount ?? 0,
     detailsFailures: result.details?.failures.length ?? 0,
     warnings: result.warnings.length,
+    backupPath: result.backupPath ?? null,
+    quarantinedCandles: result.sync?.quarantinedCandles ?? 0,
     cached: result.archive.cached === true,
     cacheNote:
       result.archive.cached === true
@@ -190,6 +205,7 @@ export function createAutoRefresh(
   );
   const detailsEnabled =
     options.details ?? env.NEPSE_AUTO_DETAILS === "1";
+  const scheduleMode = options.scheduleMode ?? "interval";
   const runRefresh = options.runRefresh ?? runPersonalRefresh;
 
   let persisted: PersistedRefresh = {};
@@ -258,6 +274,7 @@ export function createAutoRefresh(
     nextCheckAt,
     consecutiveFailures: state.consecutiveFailures,
     intervalMinutes,
+    scheduleMode,
     commit: state.commit,
     latestSession: state.latestSession,
     detailsEnabled,
@@ -368,39 +385,70 @@ export function createAutoRefresh(
       throw error;
     } finally {
       running = false;
-      schedule(
-        state.consecutiveFailures > 0 ? backoffMs() : intervalMs,
-      );
+      if (scheduleMode === "market") {
+        schedule(marketCheckDelay(now(), state.latestSession));
+      } else {
+        schedule(
+          state.consecutiveFailures > 0 ? backoffMs() : intervalMs,
+        );
+      }
     }
   };
 
   const tick = async (): Promise<void> => {
     if (!options.enabled || stopped) return;
     if (running) {
-      schedule(intervalMs);
+      schedule(
+        scheduleMode === "market"
+          ? marketCheckDelay(now(), state.latestSession)
+          : intervalMs,
+      );
       return;
     }
     if (options.isBusy?.()) {
       schedule(60_000);
       return;
     }
-    const due = dueInMs();
-    if (due > 0) {
-      schedule(due);
-      return;
+    if (scheduleMode === "market") {
+      if (!isStale(now(), state.latestSession)) {
+        schedule(marketCheckDelay(now(), state.latestSession));
+        return;
+      }
+    } else {
+      const due = dueInMs();
+      if (due > 0) {
+        schedule(due);
+        return;
+      }
     }
     try {
       await runNow("scheduled");
     } catch {
       // The status object carries the failure and the next retry time.
     }
-    if (!timer) schedule(state.consecutiveFailures > 0 ? backoffMs() : intervalMs);
+    if (!timer) {
+      schedule(
+        scheduleMode === "market"
+          ? marketCheckDelay(now(), state.latestSession)
+          : state.consecutiveFailures > 0
+            ? backoffMs()
+            : intervalMs,
+      );
+    }
   };
 
   return {
     start: () => {
       stopped = false;
       if (!options.enabled || timer) return;
+      if (scheduleMode === "market") {
+        schedule(
+          isStale(now(), state.latestSession)
+            ? initialDelayMs
+            : marketCheckDelay(now(), state.latestSession),
+        );
+        return;
+      }
       schedule(initialDelayMs);
     },
     stop: () => {

@@ -65,14 +65,17 @@ licensed production.
 
 ## Acquiring public data
 
-The packaged app fetches public data in the background while it is open.
-Normal use needs no manual import: on launch and every six hours the app
-checks the public archive, imports any new end-of-day sessions, and keeps the
-raw snapshot beside the data folder. Automatic updates run only while the app
-is open; they stop when it closes and resume on the next launch. Every
-imported row stays `UNVERIFIED`. The Data page shows the update status, the
-last result and a **Check now** action, backed by `GET /api/refresh/status`
-and `POST /api/refresh/run` on the local API.
+The packaged app fetches public data in the background. Normal use needs no
+manual import: on launch and after the NEPSE close (15:10 NPT), with retries
+until that session is published, the app checks the public archive, imports any
+new end-of-day sessions, and keeps the raw snapshot beside the data folder. The
+packaged app registers a login item and starts in the tray, so closing the
+window does not stop the check; only quitting the app does. Every import is
+preceded by a `pre-refresh-*.db` backup and impossible candle rows are
+quarantined before they reach the store. Every imported row stays `UNVERIFIED`.
+The Data page shows the update status, the last result and a **Check now**
+action, backed by `GET /api/refresh/status` and `POST /api/refresh/run` on the
+local API.
 
 Manual CSV import is an offline fallback only, for a machine that cannot reach
 the public sources. The acquisition pipeline is conservative:

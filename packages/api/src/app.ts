@@ -34,6 +34,7 @@ import {
 } from "@stock/store";
 import {
   adjustCandles,
+  aiOutlook,
   analyzeCandles,
   computePortfolio,
   normalizeExDate,
@@ -56,6 +57,11 @@ import { syncPersonalData } from "@stock/personal";
 import { createLiveService, liveEnabledFromEnv, LIVE_DISCLAIMER, LIVE_SOURCE } from "./live";
 import { createAutoRefresh, type AutoRefreshHandle } from "./refresh";
 import { parseCsvRecords } from "./csv";
+import {
+  computeSignalDesk,
+  type SignalDeskOptions,
+  type SignalDeskResult,
+} from "./signalDesk";
 
 export interface ApiConfig {
   dbPath: string;
@@ -552,6 +558,18 @@ function integerParam(
   if (value === null || value.trim() === "") return fallback;
   const parsed = Number(value);
   if (!Number.isInteger(parsed)) return null;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function numberParam(
+  value: string | null,
+  fallback: number,
+  min: number,
+  max: number,
+): number | null {
+  if (value === null || value.trim() === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return null;
   return Math.min(max, Math.max(min, parsed));
 }
 
@@ -1182,6 +1200,13 @@ export function createApiServer(config: ApiConfig): ApiHandle {
   // /api/signals share one pass and an external re-sync is picked up.
   const screenerCache = new Map<string, ScreenerComputation>();
   const screenerInFlight = new Map<string, Promise<ScreenerComputation>>();
+  // The Signal Desk is a heavier pass over a pre-filtered slice of the same
+  // universe. It is cached separately so opening it never slows /api/screener.
+  const signalDeskCache = new Map<string, SignalDeskResult>();
+  const signalDeskInFlight = new Map<string, Promise<SignalDeskResult>>();
+  // The AI outlook fits a small logistic model per symbol; cache it by data
+  // version so a chart tab switch does not retrain on every request.
+  const aiCache = new Map<string, ReturnType<typeof aiOutlook>>();
   // summary() scans the candle table (~0.1 s on a full archive), so it is
   // re-run only when another connection has committed (SQLite data_version)
   // or this process imported (generation); otherwise the last key stands.
@@ -1248,6 +1273,8 @@ export function createApiServer(config: ApiConfig): ApiHandle {
     screenerGeneration += 1;
     screenerCache.clear();
     screenerKeyMemo.clear();
+    signalDeskCache.clear();
+    aiCache.clear();
   };
 
   const autoRefresh = createAutoRefresh({
@@ -1260,6 +1287,8 @@ export function createApiServer(config: ApiConfig): ApiHandle {
     provider: provider ?? null,
     policy,
     env,
+    scheduleMode:
+      env.NEPSE_REFRESH_SCHEDULE === "interval" ? "interval" : "market",
     isBusy: () => syncGate.inFlight,
     onChanged: () => invalidateScreener(),
   });
@@ -1335,6 +1364,50 @@ export function createApiServer(config: ApiConfig): ApiHandle {
       });
     screenerInFlight.set(key, work);
     return work;
+  };
+
+  const signalDeskData = async (
+    namespace: string,
+    options: SignalDeskOptions,
+  ): Promise<{ result: SignalDeskResult; screener: ScreenerComputation }> => {
+    const screener = await screenerData(namespace);
+    const key = [
+      namespace,
+      screener.key,
+      options.limit,
+      options.minTurnover,
+      options.includeStale ? 1 : 0,
+      options.expectancyLimit,
+      options.minObservations,
+    ].join("|");
+    const cached = signalDeskCache.get(key);
+    if (cached) return { result: cached, screener };
+    const pending = signalDeskInFlight.get(key);
+    if (pending) return { result: await pending, screener };
+    const work = computeSignalDesk(
+      store,
+      namespace,
+      {
+        latestSession: screener.sessions[0] ?? null,
+        sessions: screener.sessions,
+        entries: screener.entries.map((entry) => ({
+          symbol: entry.row.symbol,
+          asOf: entry.asOf,
+          row: entry.row,
+        })),
+      },
+      options,
+    )
+      .then((result) => {
+        if (signalDeskCache.size >= 8) signalDeskCache.clear();
+        signalDeskCache.set(key, result);
+        return result;
+      })
+      .finally(() => {
+        signalDeskInFlight.delete(key);
+      });
+    signalDeskInFlight.set(key, work);
+    return { result: await work, screener };
   };
 
   const server = createServer((request, response) => {
@@ -2444,11 +2517,56 @@ export function createApiServer(config: ApiConfig): ApiHandle {
                 latest.data.timestamp,
               )
             : null;
+          const rawCandles = entries.map((entry) => entry.data);
+          let candles = rawCandles;
+          let adjustment: {
+            classification: "DERIVED";
+            applied: number;
+            unresolved: number;
+            validation: { ok: boolean; issues: string[]; warnings: string[] };
+          } | null = null;
+          if (url.searchParams.get("adjusted") === "1") {
+            try {
+              const actionEntry = store.getSnapshotWithProvenance<unknown[]>(
+                providerId,
+                "corporateActions",
+                symbol.toUpperCase(),
+              );
+              const resolved = resolveCorporateActions(actionEntry?.data ?? [], {
+                symbol: symbol.toUpperCase(),
+              });
+              const result = adjustCandles(rawCandles, resolved.resolved, {
+                mode: "price",
+                symbol: symbol.toUpperCase(),
+              });
+              candles = result.candles;
+              adjustment = {
+                classification: "DERIVED",
+                applied: result.actions.filter(
+                  (action) => action.status === "applied",
+                ).length,
+                unresolved: resolved.unresolved.length,
+                validation: result.validation,
+              };
+            } catch (error) {
+              adjustment = {
+                classification: "DERIVED",
+                applied: 0,
+                unresolved: 0,
+                validation: {
+                  ok: false,
+                  issues: [errorText(error)],
+                  warnings: [],
+                },
+              };
+            }
+          }
           sendJson(response, 200, {
             providerId: namespace,
             symbol: symbol.toUpperCase(),
             kind,
-            candles: entries.map((entry) => entry.data),
+            candles,
+            ...(adjustment ? { adjustment } : {}),
             provenance: seriesView,
             dataState: seriesView
               ? summarizeProvenance([seriesView])
@@ -2505,6 +2623,59 @@ export function createApiServer(config: ApiConfig): ApiHandle {
           return;
         }
 
+        if (request.method === "GET" && url.pathname === "/api/ai/outlook") {
+          const symbol = (url.searchParams.get("symbol") ?? "").trim().toUpperCase();
+          if (!symbol) {
+            sendJson(response, 400, { error: "symbol is required" });
+            return;
+          }
+          const horizon = integerParam(url.searchParams.get("horizon"), 1, 1, 20);
+          if (horizon === null) {
+            sendJson(response, 400, { error: "horizon must be an integer between 1 and 20" });
+            return;
+          }
+          const namespace = url.searchParams.get("provider") ?? providerId;
+          const entries = store.getCandlesWithProvenance({
+            providerId: namespace,
+            kind: "equity",
+            symbol,
+            timeframe: "1day",
+          });
+          const candles = entries.map((entry) => entry.data);
+          const key = `${namespace}|${symbol}|${horizon}|${store.dataVersion()}`;
+          let outlook = aiCache.get(key);
+          if (!outlook) {
+            outlook = aiOutlook(candles, {
+              horizon,
+              rangeHorizon: Math.max(5, horizon),
+            });
+            if (aiCache.size >= 128) aiCache.clear();
+            aiCache.set(key, outlook);
+          }
+          const latest = entries.at(-1);
+          const seriesView = latest
+            ? provenanceView(
+                latest.provenance,
+                "dailyOhlc",
+                latest.data.timestamp,
+              )
+            : null;
+          sendJson(response, 200, {
+            providerId: namespace,
+            symbol,
+            outlook,
+            provenance: seriesView,
+            dataState: seriesView
+              ? summarizeProvenance([seriesView])
+              : emptyDataState(
+                  provider
+                    ? classificationForSourceType(provider.descriptor.sourceType)
+                    : "MISSING",
+                ),
+          });
+          return;
+        }
+
         if (request.method === "GET" && url.pathname === "/api/screener") {
           const namespace =
             url.searchParams.get("provider") ?? providerId;
@@ -2519,6 +2690,70 @@ export function createApiServer(config: ApiConfig): ApiHandle {
           sendJson(response, 200, {
             providerId: namespace,
             generatedAt: data.generatedAt,
+            rows,
+            dataState: summarizeProvenance(views),
+          });
+          return;
+        }
+
+        if (request.method === "GET" && url.pathname === "/api/signal-desk") {
+          const limit = integerParam(url.searchParams.get("limit"), 150, 20, 300);
+          const minTurnover = numberParam(
+            url.searchParams.get("minTurnover"),
+            500_000,
+            0,
+            100_000_000,
+          );
+          const expectancyLimit = integerParam(
+            url.searchParams.get("expectancyLimit"),
+            12,
+            0,
+            30,
+          );
+          const minObservations = integerParam(
+            url.searchParams.get("minObservations"),
+            120,
+            30,
+            3000,
+          );
+          if (
+            limit === null ||
+            minTurnover === null ||
+            expectancyLimit === null ||
+            minObservations === null
+          ) {
+            sendJson(response, 400, {
+              error:
+                "limit, minTurnover, expectancyLimit and minObservations must be numbers",
+            });
+            return;
+          }
+          const namespace = url.searchParams.get("provider") ?? providerId;
+          const { result, screener } = await signalDeskData(namespace, {
+            limit,
+            minTurnover,
+            includeStale: url.searchParams.get("includeStale") === "1",
+            expectancyLimit,
+            minObservations,
+          });
+          const bySymbol = new Map(
+            screener.entries.map((entry) => [entry.row.symbol, entry]),
+          );
+          const views: ProvenanceView[] = [];
+          const rows = result.rows.map((row) => {
+            const entry = bySymbol.get(row.symbol);
+            if (!entry) return row;
+            const view = provenanceView(
+              entry.provenance,
+              "dailyOhlc",
+              entry.asOf,
+            );
+            views.push(view);
+            return { ...row, provenance: view };
+          });
+          sendJson(response, 200, {
+            providerId: namespace,
+            ...result,
             rows,
             dataState: summarizeProvenance(views),
           });

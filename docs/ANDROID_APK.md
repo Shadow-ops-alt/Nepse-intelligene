@@ -236,17 +236,28 @@ formulas as `@stock/analytics`.
 
 The app checks for a newer pack automatically, four seconds after launch and
 then every six hours while it stays open. The check reads a small JSON manifest,
-default:
+preferring the stable asset name:
+
+```
+https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-mobile-pack.json
+```
+
+If that asset is absent it falls back to the version-pinned name:
 
 ```
 https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-0.7.0-mobile-pack.json
 ```
 
-The manifest carries the pack `version` and the zip `url`. When the version
-differs from the installed pack, the app downloads the zip and installs it with
-no dialog, then reloads the page. The overflow menu also has **Check for data
-updates** for a manual check; without a hosted `packManifestUrl` it opens a URL
-dialog that defaults to the zip asset:
+The manifest carries `version`, `build`, `latestSession`, `generatedAt` and the
+zip `url`. The app treats the pack as newer when the **data build**, latest
+session, generated timestamp or version differs — not only the version. That
+matters because the generator defaults `version` to the app version; a pack
+regenerated with new sessions used to look identical to the installed one.
+When a newer pack is found, the app downloads the zip and installs it with no
+dialog, then reloads the page.
+
+The overflow menu also has **Check for data updates** for a manual check; the
+manual URL dialog defaults to the zip asset:
 
 ```
 https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-0.7.0-mobile-pack.zip
@@ -255,13 +266,26 @@ https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEP
 Before installing, every file listed in the archive's `manifest.json` is
 checked with SHA-256. The new pack is extracted to `filesDir/pack-next`; only a
 fully verified pack replaces `filesDir/pack`. The downloaded pack is preferred
-over the APK pack, and missing files fall back to the APK copy. A failed or
-unreachable check is silent; the bundled pack keeps working offline.
+over the APK pack, and missing files fall back to the APK copy. An automatic
+check failure is logged and the bundled/current pack keeps working offline; the
+manual check shows the error.
 
-Publishing an update: generate the pack with a new `--version` (the current
-release uses the latest session date, for example `2026-11-24`), upload the zip,
-and upload the matching manifest JSON. The generator supports `--zip <path>` to
-produce the release archive.
+**The phone does not fetch the NEPSE archive itself.** It only downloads a
+prebuilt pack from a GitHub release. A desktop refresh does not publish a pack.
+Publishing an update means:
+
+1. Generate the pack from a current local database
+   (`scripts/mobile-pack/generate.ts`). The manifest now includes
+   `build: <version>+<latestSession>`.
+2. Upload the zip and the matching manifest JSON to the release. Use the stable
+   name `NEPSE-Terminal-mobile-pack.json` so installed apps keep finding it
+   after the app version changes.
+3. Keep the versioned `NEPSE-Terminal-<app-version>-mobile-pack.json` as a
+   fallback for older installs.
+
+Without a published pack, the phone can only show the snapshot bundled in the
+APK or the last pack it downloaded; no amount of desktop refreshing changes
+that.
 
 ## 8. Verification
 

@@ -263,13 +263,19 @@ app. `packages/api/src/refresh.ts` schedules it:
 4. **sync**: validate and import everything into the local store in the same
    provider namespace.
 
-The service runs on launch and every six hours while the app is open, one run
-at a time. It never runs while a manual import is active, backs off after
-failures, and stops when the app closes. A failed bulk or details pass still
-imports the archive; a failed details pass never fails the refresh. If the
-remote archive cannot be checked, the previous checkout is reused and the
-refresh result carries a clear "using cached data" note. Imported rows stay
-`UNVERIFIED` and the raw archive and web responses are preserved.
+The service runs on launch and after the NEPSE close (15:10 NPT), retrying
+through the post-close slots until the day's session is published. The packaged
+app registers a login item and stays in the tray, so the schedule survives the
+window being closed; only quitting the app stops it. One run at a time. It never
+runs while a manual import is active, backs off after failures, and resumes on
+the next launch. Before the import it writes a consistent `pre-refresh-*.db`
+backup (newest five kept) and quarantines impossible candle rows (future dates,
+invalid OHLC/volume, duplicate session dates) to `reports/quarantine-*.csv`. A
+failed bulk or details pass still imports the archive; a failed details pass
+never fails the refresh. If the remote archive cannot be checked, the previous
+checkout is reused and the refresh result carries a clear "using cached data"
+note. Imported rows stay `UNVERIFIED` and the raw archive and web responses are
+preserved.
 
 Configuration: `NEPSE_AUTO_REFRESH` (`0` disables),
 `NEPSE_AUTO_REFRESH_INTERVAL_MINUTES` (default 360, minimum 15),
