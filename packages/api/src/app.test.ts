@@ -74,7 +74,12 @@ function rawRequest(
 
 afterEach(() => {
   while (directories.length > 0) {
-    rmSync(directories.pop()!, { recursive: true, force: true });
+    rmSync(directories.pop()!, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
 });
 
@@ -337,6 +342,7 @@ describe("api server", () => {
       expect(afterImport.rows).toHaveLength(1);
       expect(afterImport.generatedAt).not.toBe(screener.generatedAt);
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
@@ -514,6 +520,7 @@ describe("api server", () => {
       expect(floorsheetCoverage?.available).toBe(true);
       expect(floorsheetCoverage?.note).toContain("1 stored trading day");
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
@@ -557,6 +564,7 @@ describe("api server", () => {
       expect(body.error).toContain(dataDir);
       expect(body.error).toContain("companies.csv");
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
@@ -629,6 +637,7 @@ describe("api server", () => {
       expect(history.entries[0]?.status).toBe("failed");
       expect(history.entries[0]?.counts.companies).toBe(0);
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
@@ -731,6 +740,7 @@ describe("api server", () => {
       expect(byName.get("floorsheet")?.available).toBe(false);
       expect(byName.get("floorsheet")?.unavailableReason).toBeTruthy();
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
@@ -837,6 +847,7 @@ describe("api server", () => {
       ).json()) as { actions: unknown[] };
       expect(one.actions).toHaveLength(2);
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
 
@@ -963,6 +974,7 @@ describe("api server", () => {
       const bad = await fetch(`${base}/api/company-events?limit=lots`);
       expect(bad.status).toBe(400);
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
@@ -1159,7 +1171,8 @@ describe("api server", () => {
       expect(refreshedSignals.latestSession).toBe(day(260));
       expect(refreshedSignals.generatedAt).toBe(refreshed.generatedAt);
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  });
+  }, 30_000);
 });

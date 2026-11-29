@@ -93,7 +93,12 @@ async function rawFetch(base: string, path: string): Promise<RawResult> {
 
 afterEach(() => {
   while (directories.length > 0) {
-    rmSync(directories.pop()!, { recursive: true, force: true });
+    rmSync(directories.pop()!, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
 });
 
@@ -409,6 +414,7 @@ describe("personal endpoints", () => {
       const summaryAfter = await jsonFetch(base, "/api/reconciliation/summary");
       expect((summaryAfter.body.imports as unknown[]).length).toBe(2);
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
@@ -505,6 +511,7 @@ describe("personal endpoints", () => {
       expect(tooBig.status).toBe(400);
       expect(String(tooBig.body.error)).toMatch(/1\.5 MB/);
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
