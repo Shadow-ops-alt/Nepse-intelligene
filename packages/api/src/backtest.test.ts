@@ -14,6 +14,7 @@ import { PersonalStore } from "@stock/store";
 import { createApiServer } from "./app";
 
 const directories: string[] = [];
+const servers: Array<{ close: () => Promise<void> }> = [];
 
 const descriptor: ProviderDescriptor = {
   id: "free-source",
@@ -87,9 +88,17 @@ async function jsonFetch(
   };
 }
 
-afterEach(() => {
+afterEach(async () => {
+  while (servers.length > 0) {
+    await servers.pop()!.close();
+  }
   while (directories.length > 0) {
-    rmSync(directories.pop()!, { recursive: true, force: true });
+    rmSync(directories.pop()!, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
 });
 
@@ -183,6 +192,13 @@ async function buildServer(): Promise<string> {
     },
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  servers.push({
+    close: async () => {
+      // The API server closes its store in its own "close" handler.
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  });
   const { port } = server.address() as AddressInfo;
   return `http://127.0.0.1:${port}`;
 }
