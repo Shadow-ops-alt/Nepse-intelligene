@@ -9,6 +9,8 @@ import {
   volumeAnalysis,
   type SignalEvent,
 } from "./technicals";
+import { rollingVwap } from "./indicators";
+import { heikinTrend } from "./heikin";
 
 export type TradeSide = "buy" | "sell";
 
@@ -341,6 +343,13 @@ export interface ScreenerRow {
   avgAbsMove20: number | null;
   /** Supertrend (10, 3) direction on the last session: 1 up, −1 down. */
   supertrendDir: 1 | -1 | null;
+  /** Rolling 20-session volume-weighted average price on the last session. */
+  vwap20: number | null;
+  /** Close above/below the rolling VWAP; null during warm-up. */
+  aboveVwap20: boolean | null;
+  /** Heikin Ashi direction and consecutive same-colour streak. */
+  heikinDirection: "bullish" | "bearish" | "neutral";
+  heikinStreak: number;
   /** Wilder ADX 14 on the last session. */
   adx14: number | null;
   /** RSI 14 of the session before the last one. */
@@ -395,6 +404,8 @@ export function screenCandles(
     14,
   );
   const direction = supertrend(sorted, 10, 3).direction.at(-1) ?? null;
+  const vwap = rollingVwap(sorted, 20).at(-1) ?? null;
+  const heikin = heikinTrend(sorted, 20);
 
   return {
     ...analysis,
@@ -454,6 +465,11 @@ export function screenCandles(
     volumeBreakout: volume.breakout,
     avgAbsMove20: roundOrNull(averageAbsoluteMove(sorted, 20)),
     supertrendDir: direction,
+    vwap20: roundOrNull(vwap),
+    aboveVwap20:
+      vwap === null || lastClose === null ? null : lastClose > vwap,
+    heikinDirection: heikin.direction,
+    heikinStreak: heikin.streak,
     adx14: roundOrNull(adx(sorted, 14).adx.at(-1)),
     rsiPrev: roundOrNull(rsiSeries.at(-2)),
     events: signalEvents(sorted, signalLookback),

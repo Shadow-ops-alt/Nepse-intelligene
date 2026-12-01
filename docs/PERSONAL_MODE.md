@@ -20,12 +20,13 @@ separate product edition, not a substitute for a licensed data agreement. See
 - Offline after import: charts, indicators, screener, watchlist, and portfolio
   read the local store without a network call.
 - Acquisition helpers for public pages: the desktop app runs them in the
-  background on launch and every six hours while it is open. `personal:details`
-  reads company profiles and key ratios from ShareSansar and Merolagani, and
-  `personal:bulk` reads the public market summary, sub-indices, current-day
-  prices and floorsheet, news, the IPO pipeline, and mutual-fund NAVs. Both
-  write canonical CSV and raw source snapshots; they never write the database
-  directly. The operator can also run them by hand from the commands below.
+  background on launch and after the NEPSE close (15:10 NPT), retrying until
+  that session is published. `personal:details` reads company profiles and key
+  ratios from ShareSansar and Merolagani, and `personal:bulk` reads the public
+  market summary, sub-indices, current-day prices and floorsheet, news, the IPO
+  pipeline, and mutual-fund NAVs. Both write canonical CSV and raw source
+  snapshots; they never write the database directly. The operator can also run
+  them by hand from the commands below.
 
 ## What it is not
 
@@ -117,10 +118,10 @@ is reported unavailable, and the rest of the market page still works.
 ## Commands
 
 Normal use needs no manual import. The packaged desktop app checks the public
-archive on launch and every six hours while it is open, imports new end-of-day
-sessions, and keeps the raw snapshots. Manual CSV import is an offline fallback
-only. The commands below are the developer and operator interface to the same
-pipeline.
+archive on launch and after the NEPSE close (15:10 NPT), with retries until the
+session is published, imports new end-of-day sessions, and keeps the raw
+snapshots. Manual CSV import is an offline fallback only. The commands below
+are the developer and operator interface to the same pipeline.
 
 ```bash
 cp .env.example .env

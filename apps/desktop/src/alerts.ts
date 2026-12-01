@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SignalType } from "@stock/analytics";
 import { api } from "./api";
+import { loadSignalSettings } from "./signalSettings";
+import type {
+  SetupScanResponse,
+  TradeSetup,
+  TradeSetupSystem,
+} from "./types";
 
 /**
  * Rule-based alert engine. Signals are computed by the local API from stored
@@ -51,7 +57,18 @@ export interface PriceRule {
   triggeredAt?: string;
 }
 
-export type AlertRule = SignalRule | PriceRule;
+export interface SetupRule {
+  id: string;
+  kind: "setup";
+  enabled: boolean;
+  system: "all" | TradeSetupSystem;
+  minConfidence: number;
+  minRiskReward: number;
+  scope: AlertScope;
+  label: string;
+}
+
+export type AlertRule = SignalRule | PriceRule | SetupRule;
 
 export interface TriggeredAlert {
   key: string;
@@ -61,7 +78,7 @@ export interface TriggeredAlert {
   detail: string;
   direction: "bullish" | "bearish" | "neutral";
   session: string;
-  source: "eod-signal" | "price-eod" | "price-live" | "corporate-event";
+  source: "eod-signal" | "price-eod" | "price-live" | "corporate-event" | "setup";
 }
 
 /**
@@ -189,6 +206,7 @@ export const SIGNAL_TYPE_LABEL: Record<SignalType, string> = {
   bos: "Break of structure (BOS)",
   choch: "Change of character (CHoCH)",
   divergence: "RSI divergence",
+  "macd-divergence": "MACD divergence",
 };
 
 export const SCOPE_LABEL: Record<AlertScope, string> = {
@@ -199,6 +217,8 @@ export const SCOPE_LABEL: Record<AlertScope, string> = {
 };
 
 const RULES_KEY = "nepse-terminal.alert-rules";
+const RULES_VERSION_KEY = "nepse-terminal.alert-rules-version";
+const RULES_VERSION = 2;
 const SEEN_KEY = "nepse-terminal.alert-seen";
 const READ_KEY = "nepse-terminal.alert-read";
 const NOTIFY_KEY = "nepse-terminal.alert-notify";
@@ -214,6 +234,25 @@ export const DEFAULT_RULES: AlertRule[] = [
   { id: "hi52", kind: "signal", enabled: true, type: "new-52w-high", direction: "any", scope: "watch-or-portfolio", label: "New 52-week high" },
   { id: "lo52", kind: "signal", enabled: true, type: "new-52w-low", direction: "any", scope: "portfolio", label: "Holding at a 52-week low" },
   { id: "golden", kind: "signal", enabled: true, type: "golden-cross", direction: "any", scope: "all", label: "Golden cross" },
+  {
+    id: "macd-div",
+    kind: "signal",
+    enabled: true,
+    type: "macd-divergence",
+    direction: "any",
+    scope: "watch-or-portfolio",
+    label: "MACD divergence",
+  },
+  {
+    id: "setups",
+    kind: "setup",
+    enabled: true,
+    system: "all",
+    minConfidence: 60,
+    minRiskReward: 1.5,
+    scope: "watch-or-portfolio",
+    label: "New high-confidence trade setups",
+  },
 ];
 
 function read<T>(key: string, fallback: T): T {
@@ -235,11 +274,23 @@ function write(key: string, value: unknown): void {
 
 export function loadRules(): AlertRule[] {
   const stored = read<AlertRule[] | null>(RULES_KEY, null);
-  return Array.isArray(stored) ? stored : DEFAULT_RULES;
+  if (!Array.isArray(stored)) return DEFAULT_RULES;
+  // Merge newly shipped defaults once. The version marker means a rule the
+  // client removes afterwards stays removed instead of reappearing on reload.
+  const version = read<number>(RULES_VERSION_KEY, 0);
+  if (version >= RULES_VERSION) return stored;
+  const ids = new Set(stored.map((rule) => rule.id));
+  const merged = [
+    ...stored,
+    ...DEFAULT_RULES.filter((rule) => !ids.has(rule.id)),
+  ];
+  write(RULES_VERSION_KEY, RULES_VERSION);
+  return merged;
 }
 
 export function saveRules(rules: AlertRule[]): void {
   write(RULES_KEY, rules);
+  write(RULES_VERSION_KEY, RULES_VERSION);
 }
 
 function inScope(
@@ -288,7 +339,7 @@ export function matchAlerts(input: {
           source: "eod-signal",
         });
       }
-    } else {
+    } else if (rule.kind === "price") {
       const quote = input.prices.get(rule.symbol);
       if (!quote) continue;
       const hit =
@@ -308,6 +359,57 @@ export function matchAlerts(input: {
   }
   // Newest session first, then symbol.
   return out.sort((a, b) => b.session.localeCompare(a.session) || a.symbol.localeCompare(b.symbol));
+}
+
+/**
+ * Setup alerts use the same scan as the Setup Scanner: only the watchlist and
+ * portfolio are requested, so the poll stays small. A setup fires once per
+ * scan even if more than one setup rule would match it.
+ */
+export function matchSetupRules(input: {
+  rules: AlertRule[];
+  setups: ReadonlyArray<TradeSetup & { asOf?: string }>;
+  watchlist: ReadonlySet<string>;
+  holdings: ReadonlySet<string>;
+  activeEquities: ReadonlySet<string>;
+}): TriggeredAlert[] {
+  const out: TriggeredAlert[] = [];
+  const seen = new Set<string>();
+  for (const rule of input.rules) {
+    if (rule.kind !== "setup" || !rule.enabled) continue;
+    for (const setup of input.setups) {
+      if (seen.has(setup.id)) continue;
+      if (rule.system !== "all" && rule.system !== setup.system) continue;
+      if (setup.confidence < rule.minConfidence) continue;
+      if (setup.riskReward < rule.minRiskReward) continue;
+      if (
+        !inScope(
+          setup.symbol,
+          rule.scope,
+          input.watchlist,
+          input.holdings,
+          input.activeEquities,
+        )
+      ) {
+        continue;
+      }
+      seen.add(setup.id);
+      const session = setup.timestamp.slice(0, 10) || setup.asOf?.slice(0, 10) || "";
+      out.push({
+        key: `setup|${setup.id}`,
+        ruleId: rule.id,
+        symbol: setup.symbol,
+        title: `${setup.symbol}: ${setup.label}`,
+        detail: `${setup.side.toUpperCase()} · entry ${setup.entry.toLocaleString("en-US")} · stop ${setup.stop.toLocaleString("en-US")} · target ${setup.targets[0]?.toLocaleString("en-US") ?? "—"} · ${setup.riskReward.toFixed(2)}× · confidence ${setup.confidence}`,
+        direction: setup.side === "buy" ? "bullish" : "bearish",
+        session,
+        source: "setup",
+      });
+    }
+  }
+  return out.sort(
+    (a, b) => b.session.localeCompare(a.session) || a.symbol.localeCompare(b.symbol),
+  );
 }
 
 export function notificationsEnabled(): boolean {
@@ -384,6 +486,7 @@ export function useAlerts(enabled = true) {
   const [rules, setRulesState] = useState<AlertRule[]>(() => loadRules());
   const [signals, setSignals] = useState<SignalsResponse | null>(null);
   const [ledger, setLedger] = useState<CorporateLedgerEntryLite[]>([]);
+  const [setups, setSetups] = useState<Array<TradeSetup & { asOf: string }>>([]);
   const [context, setContext] = useState<{
     watchlist: Set<string>;
     holdings: Set<string>;
@@ -422,14 +525,35 @@ export function useAlerts(enabled = true) {
       setLedger(
         Array.isArray(ledgerResponse?.entries) ? ledgerResponse.entries : [],
       );
+      const watchlist = new Set(watch.symbols);
+      const holdings = new Set(
+        portfolio.positions
+          .filter((position) => position.quantity > 0)
+          .map((position) => position.symbol),
+      );
+      const active = new Set(
+        companies.companies
+          .filter((company) => company.instrumentType === "Equity" && company.status === "active")
+          .map((company) => company.symbol),
+      );
+      const signalSettings = loadSignalSettings();
+      const alertSymbols = [...new Set([...watchlist, ...holdings])].slice(0, 40);
+      let setupRows: Array<TradeSetup & { asOf: string }> = [];
+      if (signalSettings.autoAlert && alertSymbols.length > 0) {
+        try {
+          const setupResponse = await api<SetupScanResponse>(
+            `/api/setups/scan?symbols=${encodeURIComponent(alertSymbols.join(","))}&minConfidence=${signalSettings.minConfidence}&minRiskReward=${signalSettings.minRiskReward}&maxSetups=120`,
+          );
+          setupRows = setupResponse.setups;
+        } catch {
+          setupRows = [];
+        }
+      }
+      setSetups(setupRows);
       setContext({
-        watchlist: new Set(watch.symbols),
-        holdings: new Set(portfolio.positions.filter((p) => p.quantity > 0).map((p) => p.symbol)),
-        active: new Set(
-          companies.companies
-            .filter((c) => c.instrumentType === "Equity" && c.status === "active")
-            .map((c) => c.symbol),
-        ),
+        watchlist,
+        holdings,
+        active,
         prices,
       });
       setError(null);
@@ -456,6 +580,15 @@ export function useAlerts(enabled = true) {
     return () => window.removeEventListener("nepse:check-alerts", handler);
   }, [enabled, refresh]);
 
+  // Saving signal settings changes which systems are automatic and whether
+  // setup alerts are on, so re-poll immediately.
+  useEffect(() => {
+    if (!enabled) return;
+    const handler = () => void refresh();
+    window.addEventListener("nepse:signal-settings", handler);
+    return () => window.removeEventListener("nepse:signal-settings", handler);
+  }, [enabled, refresh]);
+
   const triggered = useMemo(() => {
     // Portfolio events come from the corporate ledger and must not disappear
     // when the signals computation fails; only the rule alerts need signals.
@@ -474,16 +607,23 @@ export function useAlerts(enabled = true) {
       watchlist: context.watchlist,
       holdings: context.holdings,
     });
-    return [...ruleAlerts, ...portfolioEvents].sort(
+    const setupAlerts = matchSetupRules({
+      rules,
+      setups,
+      watchlist: context.watchlist,
+      holdings: context.holdings,
+      activeEquities: context.active,
+    });
+    return [...ruleAlerts, ...setupAlerts, ...portfolioEvents].sort(
       (a, b) =>
         b.session.localeCompare(a.session) || a.symbol.localeCompare(b.symbol),
     );
-  }, [signals, rules, context, ledger]);
+  }, [signals, rules, context, ledger, setups]);
 
   // Desktop notifications for alerts never seen before. On the very first run
   // everything already present is marked seen without a notification burst.
   useEffect(() => {
-    if (!signals && ledger.length === 0) return;
+    if (!signals && ledger.length === 0 && setups.length === 0) return;
     const previous = readList(SEEN_KEY);
     const seen = new Set(previous);
     const fresh = triggered.filter((alert) => !seen.has(alert.key));

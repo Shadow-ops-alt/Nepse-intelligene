@@ -37,6 +37,7 @@ import {
   aiOutlook,
   analyzeCandles,
   computePortfolio,
+  detectTradeSetups,
   normalizeExDate,
   normalizeStrategy,
   resolveCorporateActions,
@@ -62,6 +63,7 @@ import {
   type SignalDeskOptions,
   type SignalDeskResult,
 } from "./signalDesk";
+import { computeSetupScan, type SetupScanResult } from "./setups";
 
 export interface ApiConfig {
   dbPath: string;
@@ -1204,6 +1206,10 @@ export function createApiServer(config: ApiConfig): ApiHandle {
   // universe. It is cached separately so opening it never slows /api/screener.
   const signalDeskCache = new Map<string, SignalDeskResult>();
   const signalDeskInFlight = new Map<string, Promise<SignalDeskResult>>();
+  // The setup scan is the per-system feed used by the Signal Scanner and the
+  // setup-alert poller. It is cached by data version and filter combination.
+  const setupScanCache = new Map<string, SetupScanResult>();
+  const setupScanInFlight = new Map<string, Promise<SetupScanResult>>();
   // The AI outlook fits a small logistic model per symbol; cache it by data
   // version so a chart tab switch does not retrain on every request.
   const aiCache = new Map<string, ReturnType<typeof aiOutlook>>();
@@ -1274,6 +1280,7 @@ export function createApiServer(config: ApiConfig): ApiHandle {
     screenerCache.clear();
     screenerKeyMemo.clear();
     signalDeskCache.clear();
+    setupScanCache.clear();
     aiCache.clear();
   };
 
@@ -1407,6 +1414,74 @@ export function createApiServer(config: ApiConfig): ApiHandle {
         signalDeskInFlight.delete(key);
       });
     signalDeskInFlight.set(key, work);
+    return { result: await work, screener };
+  };
+
+  const setupScanData = async (
+    namespace: string,
+    options: {
+      limit: number;
+      minConfidence: number;
+      minRiskReward: number;
+      perSymbol: number;
+      maxSetups: number;
+      symbols: string[] | null;
+    },
+  ): Promise<{ result: SetupScanResult; screener: ScreenerComputation | null }> => {
+    let symbols = options.symbols;
+    let screener: ScreenerComputation | null = null;
+    if (!symbols) {
+      screener = await screenerData(namespace);
+      const sessionIndex = new Map(
+        screener.sessions.map((session, index) => [session, index]),
+      );
+      symbols = screener.entries
+        .filter(
+          (entry) =>
+            entry.row.lastClose !== null && entry.row.observations >= 120,
+        )
+        .filter((entry) => (entry.row.turnover5d ?? 0) / 5 >= 200_000)
+        .filter((entry) => {
+          const age = sessionIndex.get(entry.asOf.slice(0, 10)) ?? 99;
+          return age <= 3;
+        })
+        .sort((a, b) => {
+          const score = (b.row.signalScore ?? -1) - (a.row.signalScore ?? -1);
+          if (score !== 0) return score;
+          return (b.row.turnover5d ?? 0) - (a.row.turnover5d ?? 0);
+        })
+        .slice(0, options.limit)
+        .map((entry) => entry.row.symbol);
+    }
+    const key = [
+      namespace,
+      store.dataVersion(),
+      options.limit,
+      options.minConfidence,
+      options.minRiskReward,
+      options.perSymbol,
+      options.maxSetups,
+      symbols.join(","),
+    ].join("|");
+    const cached = setupScanCache.get(key);
+    if (cached) return { result: cached, screener };
+    const pending = setupScanInFlight.get(key);
+    if (pending) return { result: await pending, screener };
+    const work = computeSetupScan(store, namespace, symbols, {
+      minConfidence: options.minConfidence,
+      minRiskReward: options.minRiskReward,
+      perSymbol: options.perSymbol,
+      maxSetups: options.maxSetups,
+    })
+      .then((result) => {
+        if (setupScanCache.size >= 8) setupScanCache.clear();
+        setupScanCache.set(key, result);
+        return result;
+      })
+      .finally(() => {
+        setupScanInFlight.delete(key);
+      });
+    setupScanInFlight.set(key, work);
     return { result: await work, screener };
   };
 
@@ -2756,6 +2831,138 @@ export function createApiServer(config: ApiConfig): ApiHandle {
             ...result,
             rows,
             dataState: summarizeProvenance(views),
+          });
+          return;
+        }
+
+        if (request.method === "GET" && url.pathname === "/api/setups") {
+          const symbol = (url.searchParams.get("symbol") ?? "").trim().toUpperCase();
+          if (!symbol) {
+            sendJson(response, 400, { error: "symbol is required" });
+            return;
+          }
+          const limit = integerParam(url.searchParams.get("limit"), 30, 1, 100);
+          const minConfidence = integerParam(
+            url.searchParams.get("minConfidence"),
+            0,
+            0,
+            100,
+          );
+          const minRiskReward = numberParam(
+            url.searchParams.get("minRiskReward"),
+            0,
+            0,
+            20,
+          );
+          if (limit === null || minConfidence === null || minRiskReward === null) {
+            sendJson(response, 400, { error: "invalid setup filters" });
+            return;
+          }
+          const namespace = url.searchParams.get("provider") ?? providerId;
+          const entries = store.getCandlesWithProvenance({
+            providerId: namespace,
+            kind: "equity",
+            symbol,
+            timeframe: "1day",
+          });
+          const candles = entries.map((entry) => entry.data);
+          const setups =
+            candles.length > 0
+              ? detectTradeSetups(candles.slice(-600), {
+                  symbol,
+                  limit,
+                  minConfidence,
+                  minRiskReward,
+                })
+              : [];
+          const latest = entries.at(-1);
+          const view = latest
+            ? provenanceView(latest.provenance, "dailyOhlc", latest.data.timestamp)
+            : null;
+          sendJson(response, 200, {
+            providerId: namespace,
+            symbol,
+            setups,
+            provenance: view,
+            dataState: view
+              ? summarizeProvenance([view])
+              : emptyDataState(
+                  provider
+                    ? classificationForSourceType(provider.descriptor.sourceType)
+                    : "MISSING",
+                ),
+          });
+          return;
+        }
+
+        if (request.method === "GET" && url.pathname === "/api/setups/scan") {
+          const limit = integerParam(url.searchParams.get("limit"), 120, 10, 300);
+          const minConfidence = integerParam(
+            url.searchParams.get("minConfidence"),
+            35,
+            0,
+            100,
+          );
+          const minRiskReward = numberParam(
+            url.searchParams.get("minRiskReward"),
+            1.2,
+            0,
+            20,
+          );
+          const perSymbol = integerParam(url.searchParams.get("perSymbol"), 8, 1, 20);
+          const maxSetups = integerParam(
+            url.searchParams.get("maxSetups"),
+            200,
+            1,
+            500,
+          );
+          if (
+            limit === null ||
+            minConfidence === null ||
+            minRiskReward === null ||
+            perSymbol === null ||
+            maxSetups === null
+          ) {
+            sendJson(response, 400, { error: "invalid setup scan filters" });
+            return;
+          }
+          const rawSymbols = url.searchParams.get("symbols");
+          let symbols: string[] | null = null;
+          if (rawSymbols !== null) {
+            symbols = [
+              ...new Set(
+                rawSymbols
+                  .split(",")
+                  .map((item) => item.trim().toUpperCase())
+                  .filter(Boolean),
+              ),
+            ].slice(0, 60);
+            if (symbols.length === 0) {
+              sendJson(response, 400, { error: "symbols must contain at least one symbol" });
+              return;
+            }
+          }
+          const namespace = url.searchParams.get("provider") ?? providerId;
+          const { result, screener } = await setupScanData(namespace, {
+            limit,
+            minConfidence,
+            minRiskReward,
+            perSymbol,
+            maxSetups,
+            symbols,
+          });
+          const latestSession =
+            screener?.sessions[0] ??
+            (result.setups.length > 0
+              ? result.setups
+                  .map((setup) => setup.asOf.slice(0, 10))
+                  .sort()
+                  .at(-1) ?? null
+              : null);
+          sendJson(response, 200, {
+            providerId: namespace,
+            latestSession,
+            ...result,
           });
           return;
         }

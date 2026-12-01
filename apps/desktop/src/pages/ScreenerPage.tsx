@@ -34,6 +34,10 @@ type Preset =
   | "supertrend"
   | "near-high"
   | "near-low"
+  | "vwap-above"
+  | "vwap-below"
+  | "heikin-bull"
+  | "heikin-bear"
   | "volume-spike"
   | "volume-breakout"
   | "volume-3d"
@@ -185,6 +189,30 @@ const PRESETS: Array<{ value: Preset; label: string; rule: string; test: (row: S
     test: (row) => row.position52w !== null && row.position52w <= 10,
   },
   {
+    value: "vwap-above",
+    label: "Above VWAP",
+    rule: "Close above the rolling 20-session VWAP",
+    test: (row) => row.aboveVwap20 === true,
+  },
+  {
+    value: "vwap-below",
+    label: "Below VWAP",
+    rule: "Close below the rolling 20-session VWAP",
+    test: (row) => row.aboveVwap20 === false,
+  },
+  {
+    value: "heikin-bull",
+    label: "Heikin bullish",
+    rule: "At least 3 consecutive bullish Heikin Ashi candles",
+    test: (row) => row.heikinDirection === "bullish" && (row.heikinStreak ?? 0) >= 3,
+  },
+  {
+    value: "heikin-bear",
+    label: "Heikin bearish",
+    rule: "At least 3 consecutive bearish Heikin Ashi candles",
+    test: (row) => row.heikinDirection === "bearish" && (row.heikinStreak ?? 0) >= 3,
+  },
+  {
     value: "volume-spike",
     label: "Volume spike",
     rule: "Last volume ≥ 2× the 20-session average",
@@ -227,7 +255,7 @@ const PRESET_GROUPS: Array<{ label: string; values: Preset[] }> = [
   { label: "Momentum", values: ["rsi30", "rsi50", "oversold", "overbought", "macd-cross", "macd-bull", "ema-cross"] },
   { label: "Volume & breakouts", values: ["volume-breakout", "volume-spike", "volume-3d"] },
   { label: "Movers & volatility", values: ["trending-1w", "trending-2w", "volatile-2", "volatile-3", "low-vol"] },
-  { label: "Price levels & patterns", values: ["near-high", "near-low", "bull-candle"] },
+  { label: "Price levels & patterns", values: ["near-high", "near-low", "bull-candle", "vwap-above", "vwap-below", "heikin-bull", "heikin-bear"] },
 ];
 
 type CapClass = "Large" | "High" | "Mid" | "Low";

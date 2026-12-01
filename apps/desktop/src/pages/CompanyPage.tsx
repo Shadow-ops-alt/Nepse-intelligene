@@ -4,6 +4,8 @@ import {
   analyzeSmc,
   analyzeWyckoff,
   detectChartPatterns,
+  detectTradeSetups,
+  heikinAshi,
   logReturns,
   mergeLiveDaily,
   monthlyReturns,
@@ -31,6 +33,7 @@ import type {
   CorporateActionsResponse,
   FundamentalsResponse,
   NewsResponse,
+  TradeSetup,
 } from "../types";
 import {
   AsOf,
@@ -64,6 +67,10 @@ import { useLiveDailyCandle } from "../live/useLiveDailyCandle";
 import { Icon } from "../components/icons";
 import { CompanyDetail } from "../fundamentals/CompanyDetail";
 import { nptDate } from "../lib";
+import {
+  MCT_PHASE_LABELS,
+  loadSignalSettings,
+} from "../signalSettings";
 
 const COMPANY_OVERLAYS: Overlay[] = ["sma20", "sma50", "sma200"];
 const COMPANY_STUDIES: Study[] = ["volume", "rsi"];
@@ -80,8 +87,11 @@ type DetailTab =
   | "chart-patterns"
   | "smart-money"
   | "signal-history"
+  | "setups"
   | "ai"
   | "distribution";
+
+type ChartStyle = "candles" | "heikin" | "line";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -123,6 +133,7 @@ export function CompanyPage({
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<DetailTab>("performance");
   const [timeframe, setTimeframe] = useState<ChartTimeframe>("1D");
+  const [chartStyle, setChartStyle] = useState<ChartStyle>("candles");
 
   const candles = candlesState.data?.candles ?? [];
   const analysis = analysisState.data?.analysis ?? null;
@@ -141,6 +152,10 @@ export function CompanyPage({
   const chartCandles = adjusted
     ? (adjustedState.data?.candles ?? daily.candles)
     : daily.candles;
+  const heikinCandles = useMemo(
+    () => (chartStyle === "heikin" ? heikinAshi(chartCandles) : chartCandles),
+    [chartCandles, chartStyle],
+  );
   const adjustment = adjustedState.data?.adjustment ?? null;
 
   const profile = useMemo(
@@ -433,6 +448,16 @@ export function CompanyPage({
               }
               action={
                 <div className="row">
+                  <Segmented<ChartStyle>
+                    label="Chart style"
+                    value={chartStyle}
+                    onChange={setChartStyle}
+                    items={[
+                      { value: "candles", label: "Candles" },
+                      { value: "heikin", label: "Heikin" },
+                      { value: "line", label: "Line" },
+                    ]}
+                  />
                   <button
                     type="button"
                     className="toggle-chip"
@@ -505,7 +530,8 @@ export function CompanyPage({
             >
               {timeframe === "1D" ? (
                 <PriceChart
-                  candles={chartCandles}
+                  candles={heikinCandles}
+                  variant={chartStyle === "line" ? "area" : "candles"}
                   size="tall"
                   defaultRange="1Y"
                   defaultOverlays={COMPANY_OVERLAYS}
@@ -672,6 +698,7 @@ export function CompanyPage({
                     : 0,
                 },
                 { value: "signal-history", label: "Signal history" },
+                { value: "setups", label: "Trade setups" },
                 { value: "ai", label: "AI outlook" },
                 { value: "distribution", label: "Return distribution" },
               ]}
@@ -691,6 +718,13 @@ export function CompanyPage({
             )}
             {tab === "signal-history" && (
               <SignalHistoryPanel candles={candles} />
+            )}
+            {tab === "setups" && (
+              <TradeSetupsPanel
+                symbol={symbol}
+                candles={candles}
+                wyckoff={wyckoff}
+              />
             )}
             {tab === "ai" && <AiOutlookPanel symbol={symbol} />}
             {tab === "distribution" && (
@@ -1088,6 +1122,250 @@ function PatternPanel({ candles, hits }: { candles: Candle[]; hits: PatternHit[]
             predicts anything.
           </p>
         </>
+      )}
+    </div>
+  );
+}
+
+function downloadSetupPython(setup: TradeSetup): void {
+  const script = `# NEPSE Terminal — research export, not an execution bot.
+# Source: stored end-of-day candles. Verify every level before using it.
+# This script places no orders and connects to no broker.
+
+SETUP = {
+    "symbol": "${setup.symbol}",
+    "system": "${setup.system}",
+    "label": "${setup.label.replaceAll('"', '\\"')}",
+    "side": "${setup.side}",
+    "entry": ${setup.entry},
+    "stop": ${setup.stop},
+    "targets": [${setup.targets.join(", ")}],
+    "risk_per_share": ${setup.riskPerShare},
+    "reward_per_share": ${setup.rewardPerShare},
+    "risk_reward": ${setup.riskReward},
+    "confidence": ${setup.confidence},
+    "as_of": "${setup.timestamp.slice(0, 10)}",
+}
+
+
+def main() -> None:
+    print(f"{SETUP['symbol']} {SETUP['label']} ({SETUP['side']})")
+    print(f"Entry {SETUP['entry']}  stop {SETUP['stop']}  targets {SETUP['targets']}")
+    print(f"Risk/share {SETUP['risk_per_share']}  reward/share {SETUP['reward_per_share']}")
+    print("Research export only. No order is placed.")
+
+
+if __name__ == "__main__":
+    main()
+`;
+  const blob = new Blob([script], { type: "text/x-python;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${setup.symbol}-${setup.system}-setup.py`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function TradeSetupsPanel({
+  symbol,
+  candles,
+  wyckoff,
+}: {
+  symbol: string;
+  candles: Candle[];
+  wyckoff: WyckoffAnalysis | null;
+}) {
+  const settings = useMemo(() => loadSignalSettings(), []);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [capital, setCapital] = useState(100_000);
+  const [riskPercent, setRiskPercent] = useState(1);
+  const setups = useMemo(
+    () =>
+      candles.length >= 20
+        ? detectTradeSetups(candles.slice(-600), { symbol, limit: 40 })
+        : [],
+    [candles, symbol],
+  );
+  const selected =
+    setups.find((setup) => setup.id === selectedId) ?? setups[0] ?? null;
+  const mctPhase =
+    settings.mctMode === "manual"
+      ? settings.mctPhase
+      : (wyckoff?.phase ?? "unknown");
+  const quantity = selected
+    ? Math.floor((capital * riskPercent) / 100 / selected.riskPerShare)
+    : 0;
+  const riskAmount = selected ? quantity * selected.riskPerShare : 0;
+  const rewardAmount = selected ? quantity * selected.rewardPerShare : 0;
+  const positionValue = selected ? quantity * selected.entry : 0;
+
+  return (
+    <div className="stack">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <div className="row">
+          <Badge tone={settings.mctMode === "auto" ? "info" : "neutral"}>
+            MCT {settings.mctMode}
+          </Badge>
+          <span className="muted small">
+            Market Cycle Tracker: {MCT_PHASE_LABELS[mctPhase]}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="linklike"
+          onClick={() => {
+            window.location.hash = "#/setup-scanner";
+          }}
+        >
+          Open the setup scanner →
+        </button>
+      </div>
+
+      {setups.length === 0 ? (
+        <EmptyState title="No recent setups in the stored candles" />
+      ) : (
+        <div className="table-scroll tall">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>System</th>
+                <th>Setup</th>
+                <th>Side</th>
+                <th>Status</th>
+                <th className="right">Entry</th>
+                <th className="right">Stop</th>
+                <th className="right">Target 1</th>
+                <th className="right">Target 2</th>
+                <th className="right">Risk/share</th>
+                <th className="right">Reward/share</th>
+                <th className="right">R:R</th>
+                <th className="right">Confidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              {setups.map((setup) => (
+                <tr
+                  key={setup.id}
+                  className={setup.id === selected?.id ? "row-active" : ""}
+                  onClick={() => setSelectedId(setup.id)}
+                >
+                  <td>
+                    <Badge
+                      tone={
+                        settings.systems[setup.system] === "auto"
+                          ? "good"
+                          : settings.systems[setup.system] === "manual"
+                            ? "warn"
+                            : "neutral"
+                      }
+                    >
+                      {setup.system}
+                    </Badge>
+                  </td>
+                  <td>
+                    <strong>{setup.label}</strong>
+                    <div className="cell-sub muted tiny">
+                      {setup.reasons.slice(0, 2).join(" · ")}
+                    </div>
+                  </td>
+                  <td>
+                    <Badge tone={setup.side === "buy" ? "good" : "bad"}>
+                      {setup.side}
+                    </Badge>
+                  </td>
+                  <td className="muted">{setup.status}</td>
+                  <td className="right">{formatNumber(setup.entry)}</td>
+                  <td className="right">{formatNumber(setup.stop)}</td>
+                  <td className="right">{formatNumber(setup.targets[0])}</td>
+                  <td className="right">{formatNumber(setup.targets[1])}</td>
+                  <td className="right">{formatNumber(setup.riskPerShare)}</td>
+                  <td className="right">{formatNumber(setup.rewardPerShare)}</td>
+                  <td className="right">{setup.riskReward.toFixed(2)}×</td>
+                  <td className="right">
+                    <strong>{setup.confidence}</strong>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {selected && (
+        <div className="grid two">
+          <div>
+            <span className="chart-panel-title">Trade calculator</span>
+            <p className="muted small">
+              {selected.symbol} · {selected.label} · {selected.side} ·{" "}
+              {selected.riskReward.toFixed(2)}× reward:risk
+            </p>
+            <div className="form-grid">
+              <label>
+                <span>Capital (NPR)</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={capital}
+                  onChange={(event) => setCapital(Number(event.target.value))}
+                />
+              </label>
+              <label>
+                <span>Risk per trade (%)</span>
+                <input
+                  type="number"
+                  min={0.1}
+                  max={100}
+                  step={0.1}
+                  value={riskPercent}
+                  onChange={(event) => setRiskPercent(Number(event.target.value))}
+                />
+              </label>
+            </div>
+            <MiniStats
+              items={[
+                { label: "Position size", value: quantity.toLocaleString("en-US"), hint: "shares" },
+                { label: "Position value", value: formatNumber(positionValue, 0), hint: "at entry" },
+                { label: "Risk", value: formatNumber(riskAmount, 0), hint: "at stop" },
+                { label: "Reward", value: formatNumber(rewardAmount, 0), hint: "at target 1" },
+                { label: "Risk/share", value: formatNumber(selected.riskPerShare) },
+                { label: "Reward/share", value: formatNumber(selected.rewardPerShare) },
+              ]}
+            />
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={() => downloadSetupPython(selected)}
+              >
+                Python research export
+              </button>
+            </div>
+            <p className="muted tiny">
+              The Python file only prints the geometry; it places no orders and
+              connects to no broker. NEPSE delivery has no general short leg, so
+              sell setups are research for exits or short-side study.
+            </p>
+          </div>
+          <div>
+            <span className="chart-panel-title">Why this setup</span>
+            <ul className="stack-sm">
+              {selected.reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+            <p className="muted small">
+              Status <strong>{selected.status}</strong>. A waiting setup becomes
+              actionable when price reaches the entry; a triggered setup is at
+              the level now. Stops and targets are geometry, not advice.
+            </p>
+            <p className="muted small">
+              MCT is the Market Cycle Tracker. In auto mode it follows the
+              Wyckoff phase; in manual mode it uses the phase pinned in
+              Settings → Signals &amp; automation.
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

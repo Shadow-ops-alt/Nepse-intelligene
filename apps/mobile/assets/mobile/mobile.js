@@ -24,7 +24,11 @@
     /* Service workers are optional. */
   }
 
-  var HIDDEN_NAV = { "Backtest": true };
+  var HIDDEN_NAV = {
+    "Backtest": true,
+    "Signal desk": true,
+    "Setup scanner": true
+  };
 
   function hideUnsupportedNav() {
     var items = document.querySelectorAll("button.nav-item");
@@ -54,8 +58,22 @@
 
   function redirectLiveRoute() {
     var hash = window.location.hash || "";
-    if (hash === "#/backtest" || hash.indexOf("#/backtest/") === 0) {
+    if (
+      hash === "#/backtest" || hash.indexOf("#/backtest/") === 0 ||
+      hash === "#/signal-desk" || hash.indexOf("#/signal-desk/") === 0 ||
+      hash === "#/setup-scanner" || hash.indexOf("#/setup-scanner/") === 0
+    ) {
       window.location.hash = "#/market";
+    }
+  }
+
+  function hideUnsupportedTabs() {
+    var tabs = document.querySelectorAll('.tabs button[role="tab"]');
+    for (var index = 0; index < tabs.length; index += 1) {
+      var text = (tabs[index].textContent || "").trim();
+      if (text.indexOf("AI outlook") === 0) {
+        tabs[index].style.display = "none";
+      }
     }
   }
 
@@ -164,6 +182,7 @@
 
   function apply() {
     hideUnsupportedNav();
+    hideUnsupportedTabs();
     hideIntradayTimeframes();
     hideUpdateBanners();
     redirectLiveRoute();

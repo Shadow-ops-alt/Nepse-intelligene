@@ -345,6 +345,10 @@ export interface ScreenerRow {
   /** Mean absolute daily move of the last 20 sessions, percent. */
   avgAbsMove20?: number | null;
   supertrendDir?: 1 | -1 | null;
+  vwap20?: number | null;
+  aboveVwap20?: boolean | null;
+  heikinDirection?: "bullish" | "bearish" | "neutral";
+  heikinStreak?: number;
   adx14?: number | null;
   /** RSI 14 of the previous session. */
   rsiPrev?: number | null;
@@ -569,6 +573,56 @@ export interface MutualFundNav {
 export interface MutualFundsResponse {
   providerId: string;
   funds: MutualFundNav[];
+}
+
+export type TradeSetupSystem =
+  | "smc"
+  | "ict"
+  | "wyckoff"
+  | "vsa"
+  | "trendline"
+  | "support-resistance"
+  | "breakout-retest"
+  | "candlestick-volume"
+  | "divergence"
+  | "chart-pattern"
+  | "momentum"
+  | "confluence";
+
+export interface TradeSetup {
+  id: string;
+  symbol: string;
+  system: TradeSetupSystem;
+  label: string;
+  side: "buy" | "sell";
+  status: "triggered" | "waiting" | "confirmed";
+  index: number;
+  timestamp: string;
+  entry: number;
+  stop: number;
+  targets: number[];
+  riskPerShare: number;
+  rewardPerShare: number;
+  riskReward: number;
+  confidence: number;
+  reasons: string[];
+}
+
+export interface SetupsResponse {
+  providerId: string;
+  symbol: string;
+  setups: TradeSetup[];
+  provenance: Provenance | null;
+  dataState: DataStateSummary;
+}
+
+export interface SetupScanResponse {
+  providerId: string;
+  latestSession: string | null;
+  generatedAt: string;
+  durationMs: number;
+  scanned: number;
+  setups: Array<TradeSetup & { asOf: string }>;
 }
 
 export interface CandlesResponse {

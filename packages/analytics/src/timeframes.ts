@@ -19,10 +19,12 @@ export type AggregatableCandle = PriceBar & {
 /**
  * Higher-timeframe aggregation for the SMC/ICT workflow.
  *
- * NEPSE trades Sunday–Thursday, so a "week" is anchored to Sunday, not to the
- * ISO Monday. A bar is stamped with the last session it contains, which keeps
- * the chart's right edge aligned with the most recent close. Monthly bars use
- * the calendar month. All readings are derived from stored daily candles.
+ * NEPSE traded Sunday–Thursday before 2026-04-10 and trades Monday–Friday
+ * since. Anchoring the week to Sunday keeps the current Monday–Friday sessions
+ * in one calendar-week bar and the older Sunday–Thursday sessions together.
+ * A bar is stamped with the last session it contains, which keeps the chart's
+ * right edge aligned with the most recent close. Monthly bars use the calendar
+ * month. All readings are derived from stored daily candles.
  */
 
 export type HigherTimeframe = "1week" | "1month";

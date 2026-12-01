@@ -1,7 +1,17 @@
+import { useState } from "react";
 import { useTheme, type ThemeMode } from "../theme";
 import { useApi } from "../hooks";
 import { useHostedAuth } from "../hosted/auth";
-import type { ImportStatus, Meta } from "../types";
+import type { ImportStatus, Meta, TradeSetupSystem } from "../types";
+import {
+  MCT_PHASE_LABELS,
+  SYSTEM_LABELS,
+  loadSignalSettings,
+  saveSignalSettings,
+  type MctPhase,
+  type SignalSettings,
+  type SystemMode,
+} from "../signalSettings";
 import {
   AsOf,
   Badge,
@@ -33,6 +43,18 @@ export function SettingsPage({
   const auth = useHostedAuth();
   const importState = useApi<ImportStatus>("/api/import/status");
   const dataDir = importState.data?.dataDir;
+  const [signalSettings, setSignalSettings] = useState<SignalSettings>(() =>
+    loadSignalSettings(),
+  );
+  const updateSignals = (next: Partial<SignalSettings>) => {
+    const merged = { ...signalSettings, ...next };
+    setSignalSettings(merged);
+    saveSignalSettings(merged);
+  };
+  const setSystemMode = (system: TradeSetupSystem, value: SystemMode) =>
+    updateSignals({
+      systems: { ...signalSettings.systems, [system]: value },
+    });
 
   return (
     <div className="stack">
@@ -107,6 +129,164 @@ export function SettingsPage({
       </Card>
 
       <Card
+        title="Signals & automation"
+        subtitle="Decide which systems scan automatically, which only appear in the manual scanner, and which are off."
+      >
+        <div className="grid two">
+          <div className="stack-sm">
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={signalSettings.autoScan}
+                onChange={(event) =>
+                  updateSignals({ autoScan: event.target.checked })
+                }
+              />
+              <span>
+                <strong>Automatic scanning</strong>
+                <span className="muted small">
+                  {" "}
+                  include enabled systems when the Setup Scanner opens
+                </span>
+              </span>
+            </label>
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={signalSettings.autoAlert}
+                onChange={(event) =>
+                  updateSignals({ autoAlert: event.target.checked })
+                }
+              />
+              <span>
+                <strong>Setup notifications</strong>
+                <span className="muted small">
+                  {" "}
+                  desktop notification for new setups on the watchlist and
+                  portfolio
+                </span>
+              </span>
+            </label>
+            <div className="form-grid">
+              <label>
+                <span>Minimum setup confidence</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={signalSettings.minConfidence}
+                  onChange={(event) =>
+                    updateSignals({ minConfidence: Number(event.target.value) })
+                  }
+                />
+              </label>
+              <label>
+                <span>Minimum reward:risk</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={20}
+                  step={0.1}
+                  value={signalSettings.minRiskReward}
+                  onChange={(event) =>
+                    updateSignals({ minRiskReward: Number(event.target.value) })
+                  }
+                />
+              </label>
+            </div>
+            <p className="muted small">
+              <strong>Auto</strong> — included in scans and desktop alerts.
+              <br />
+              <strong>Manual</strong> — visible in the Setup Scanner, but no
+              automatic alert.
+              <br />
+              <strong>Off</strong> — hidden from the Setup Scanner and alerts.
+            </p>
+          </div>
+          <div className="stack-sm">
+            <span className="chart-panel-title">Per-system mode</span>
+            <div className="table-scroll short">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>System</th>
+                    <th>Mode</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(Object.keys(SYSTEM_LABELS) as TradeSetupSystem[]).map(
+                    (system) => (
+                      <tr key={system}>
+                        <td>{SYSTEM_LABELS[system]}</td>
+                        <td>
+                          <select
+                            value={signalSettings.systems[system]}
+                            onChange={(event) =>
+                              setSystemMode(
+                                system,
+                                event.target.value as SystemMode,
+                              )
+                            }
+                          >
+                            <option value="auto">Auto</option>
+                            <option value="manual">Manual</option>
+                            <option value="off">Off</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ),
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div className="stack-sm">
+          <span className="chart-panel-title">
+            MCT — Market Cycle Tracker
+          </span>
+          <div className="form-grid">
+            <label>
+              <span>Mode</span>
+              <select
+                value={signalSettings.mctMode}
+                onChange={(event) =>
+                  updateSignals({
+                    mctMode: event.target.value as "auto" | "manual",
+                  })
+                }
+              >
+                <option value="auto">Auto — follow the Wyckoff phase</option>
+                <option value="manual">Manual — pin a phase</option>
+              </select>
+            </label>
+            <label>
+              <span>Manual phase</span>
+              <select
+                value={signalSettings.mctPhase}
+                disabled={signalSettings.mctMode === "auto"}
+                onChange={(event) =>
+                  updateSignals({ mctPhase: event.target.value as MctPhase })
+                }
+              >
+                {(Object.keys(MCT_PHASE_LABELS) as MctPhase[]).map((phase) => (
+                  <option key={phase} value={phase}>
+                    {MCT_PHASE_LABELS[phase]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <p className="muted small">
+            MCT is interpreted here as the <strong>Market Cycle Tracker</strong>:
+            auto mode uses the Wyckoff phase read from stored candles; manual
+            mode pins the phase you select. It is shown on the company Trade
+            setups tab.
+          </p>
+        </div>
+      </Card>
+
+      <Card
         title="Data source"
         subtitle="Free Edition reads operator-supplied CSV files only"
         action={
@@ -154,8 +334,10 @@ export function SettingsPage({
         )}
         <p className="muted small">
           Automatic updates fetch public market data in the background on launch
-          and every six hours while the app is open. Manual CSV import is an
-          offline fallback on the Data page.
+          and after the NEPSE close (15:10 NPT), retrying until the session is
+          published, while the app is running. A packaged install starts in the
+          tray at login so closing the window does not stop the check. Manual
+          CSV import is an offline fallback on the Data page.
         </p>
       </Card>
 

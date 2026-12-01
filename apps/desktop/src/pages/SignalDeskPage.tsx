@@ -155,6 +155,15 @@ export function SignalDeskPage({
         subtitle="A ranked confluence scan of the liquid part of the stored universe. Rules on past candles, not a forecast."
         action={
           <div className="row">
+            <button
+              type="button"
+              className="button button-ghost"
+              onClick={() => {
+                window.location.hash = "#/setup-scanner";
+              }}
+            >
+              Setup scanner
+            </button>
             <button type="button" className="button" onClick={state.reload} disabled={state.loading}>
               {state.loading ? "Scanning…" : "Rescan"}
             </button>

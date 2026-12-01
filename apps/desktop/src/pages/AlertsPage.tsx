@@ -3,7 +3,12 @@ import type { SignalType } from "@stock/analytics";
 import { breadth } from "@stock/analytics";
 import { formatNumber } from "../api";
 import { useApi } from "../hooks";
-import type { IndicesResponse, QuotesResponse, ScreenerResponse } from "../types";
+import type {
+  IndicesResponse,
+  QuotesResponse,
+  ScreenerResponse,
+  TradeSetupSystem,
+} from "../types";
 import {
   Badge,
   BreadthBar,
@@ -28,6 +33,7 @@ import {
   type AlertsState,
   type SignalRow,
 } from "../alerts";
+import { SYSTEM_LABELS } from "../signalSettings";
 import { describeAge, nptDate, sessionAgeDays } from "../lib";
 
 type Tab = "brief" | "inbox" | "feed" | "rsi" | "rules";
@@ -501,7 +507,13 @@ export function AlertsPage({
                               </td>
                               <td className="muted small">{alert.detail}</td>
                               <td className="muted small nowrap">
-                                {alert.source === "price-live" ? "live LTP" : alert.source === "price-eod" ? "EOD close" : "EOD signal"}
+                                {alert.source === "price-live"
+                                  ? "live LTP"
+                                  : alert.source === "price-eod"
+                                    ? "EOD close"
+                                    : alert.source === "setup"
+                                      ? "trade setup"
+                                      : "EOD signal"}
                               </td>
                             </ClickableRow>
                           );
@@ -653,6 +665,10 @@ function RulesEditor({
   const [symbol, setSymbol] = useState("");
   const [condition, setCondition] = useState<"above" | "below">("above");
   const [price, setPrice] = useState("");
+  const [setupSystem, setSetupSystem] = useState<"all" | TradeSetupSystem>("all");
+  const [setupConfidence, setSetupConfidence] = useState("60");
+  const [setupRiskReward, setSetupRiskReward] = useState("1.5");
+  const [setupScope, setSetupScope] = useState<AlertScope>("watch-or-portfolio");
 
   const update = (id: string, patch: Partial<AlertRule>) =>
     onChange(rules.map((rule) => (rule.id === id ? ({ ...rule, ...patch } as AlertRule) : rule)));
@@ -665,7 +681,7 @@ function RulesEditor({
             <tr>
               <th>On</th>
               <th>Rule</th>
-              <th>Direction</th>
+              <th>Filter</th>
               <th>Scope</th>
               <th />
             </tr>
@@ -684,7 +700,11 @@ function RulesEditor({
                 <td>
                   <strong>{rule.label}</strong>
                   <span className="cell-sub">
-                    {rule.kind === "signal" ? SIGNAL_TYPE_LABEL[rule.type] : `Price ${rule.condition} ${rule.price}`}
+                    {rule.kind === "signal"
+                      ? SIGNAL_TYPE_LABEL[rule.type]
+                      : rule.kind === "price"
+                        ? `Price ${rule.condition} ${rule.price}`
+                        : `${rule.system === "all" ? "All systems" : SYSTEM_LABELS[rule.system]} · ≥${rule.minConfidence} confidence · ≥${rule.minRiskReward}× R:R`}
                   </span>
                 </td>
                 <td>
@@ -698,12 +718,16 @@ function RulesEditor({
                       <option value="bearish">Bearish / down</option>
                       <option value="any">Either</option>
                     </select>
+                  ) : rule.kind === "setup" ? (
+                    <span className="muted">
+                      ≥{rule.minConfidence} · ≥{rule.minRiskReward}×
+                    </span>
                   ) : (
                     <span className="muted">{rule.condition}</span>
                   )}
                 </td>
                 <td>
-                  {rule.kind === "signal" ? (
+                  {rule.kind === "signal" || rule.kind === "setup" ? (
                     <select
                       aria-label="Scope"
                       value={rule.scope}
@@ -836,6 +860,89 @@ function RulesEditor({
           </div>
         </div>
       </div>
+      <div className="stack-sm">
+        <strong>Add a setup alert</strong>
+        <div className="form-grid">
+          <label>
+            <span>System</span>
+            <select
+              value={setupSystem}
+              onChange={(event) =>
+                setSetupSystem(event.target.value as "all" | TradeSetupSystem)
+              }
+            >
+              <option value="all">All systems</option>
+              {(Object.keys(SYSTEM_LABELS) as TradeSetupSystem[]).map((value) => (
+                <option key={value} value={value}>
+                  {SYSTEM_LABELS[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Min confidence</span>
+            <input
+              value={setupConfidence}
+              inputMode="numeric"
+              onChange={(event) => setSetupConfidence(event.target.value)}
+            />
+          </label>
+          <label>
+            <span>Min reward:risk</span>
+            <input
+              value={setupRiskReward}
+              inputMode="decimal"
+              onChange={(event) => setSetupRiskReward(event.target.value)}
+            />
+          </label>
+          <label>
+            <span>Scope</span>
+            <select
+              value={setupScope}
+              onChange={(event) => setSetupScope(event.target.value as AlertScope)}
+            >
+              {(Object.keys(SCOPE_LABEL) as AlertScope[]).map((value) => (
+                <option key={value} value={value}>
+                  {SCOPE_LABEL[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="button"
+              disabled={
+                !(Number(setupConfidence) >= 0 && Number(setupConfidence) <= 100) ||
+                !(Number(setupRiskReward) >= 0)
+              }
+              onClick={() =>
+                onChange([
+                  ...rules,
+                  {
+                    id: crypto.randomUUID(),
+                    kind: "setup",
+                    enabled: true,
+                    system: setupSystem,
+                    minConfidence: Number(setupConfidence),
+                    minRiskReward: Number(setupRiskReward),
+                    scope: setupScope,
+                    label: `${setupSystem === "all" ? "All setups" : SYSTEM_LABELS[setupSystem]} · ≥${Number(setupConfidence)} confidence · ≥${Number(setupRiskReward)}× · ${SCOPE_LABEL[setupScope]}`,
+                  },
+                ])
+              }
+            >
+              Add setup alert
+            </button>
+          </div>
+        </div>
+        <p className="muted small">
+          Setup alerts use the same scan as the Setup Scanner and respect the
+          per-system Auto / Manual / Off setting in Settings → Signals &amp;
+          automation. A setup fires once per scan.
+        </p>
+      </div>
+
       <div className="row">
         <button type="button" className="button button-ghost button-small" onClick={() => onChange(DEFAULT_RULES)}>
           Restore default rules

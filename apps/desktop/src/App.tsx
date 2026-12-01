@@ -48,6 +48,8 @@ import { ReconciliationPage } from "./pages/ReconciliationPage";
 import { DataQualityPage } from "./pages/DataQualityPage";
 import { LearnPage } from "./pages/LearnPage";
 import { SignalDeskPage } from "./pages/SignalDeskPage";
+import { SetupScannerPage } from "./pages/SetupScannerPage";
+import { ExplorePage } from "./pages/ExplorePage";
 import { useAlerts } from "./alerts";
 
 function useHashRoute(): string {
@@ -118,6 +120,22 @@ const RESEARCH: NavItem[] = [
     title: "Signal desk",
     crumb: "Ranked setups with liquidity, freshness and corporate-action gates",
     icon: Icon.Alert,
+    key: "",
+  },
+  {
+    path: "/setup-scanner",
+    label: "Setup scanner",
+    title: "Setup scanner",
+    crumb: "Every SMC, ICT, Wyckoff, VSA, trendline, S/R, divergence and pattern setup with entry, stop and targets",
+    icon: Icon.Candles,
+    key: "",
+  },
+  {
+    path: "/explore",
+    label: "Explore",
+    title: "Explore features",
+    crumb: "Search every page, indicator, pattern, system and setting",
+    icon: Icon.Search,
     key: "",
   },
   {
@@ -449,6 +467,15 @@ export function App() {
     content = <LearnPage />;
   } else if (page === "signal-desk") {
     content = <SignalDeskPage onOpenSymbol={openSymbol} />;
+  } else if (page === "setup-scanner") {
+    content = (
+      <SetupScannerPage
+        onOpenSymbol={openSymbol}
+        onOpenSettings={() => navigate("/settings")}
+      />
+    );
+  } else if (page === "explore") {
+    content = <ExplorePage />;
   } else if (page === "screener") {
     content = <ScreenerPage onOpenSymbol={openSymbol} />;
   } else if (page === "portfolio") {
@@ -660,7 +687,7 @@ export function App() {
               aria-label="Open command palette"
             >
               <Icon.Search />
-              <span>Search symbol or command…</span>
+              <span>Search pages, stocks, features…</span>
               <kbd>Ctrl K</kbd>
             </button>
             {meta && (

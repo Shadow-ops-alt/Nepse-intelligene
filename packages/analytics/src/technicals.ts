@@ -957,7 +957,8 @@ export type SignalType =
   | "new-52w-low"
   | "bos"
   | "choch"
-  | "divergence";
+  | "divergence"
+  | "macd-divergence";
 
 export interface SignalEvent {
   /** `${type}:${direction}:${YYYY-MM-DD}` — stable across recomputation, for de-duplication. */
@@ -1210,6 +1211,22 @@ export function signalEvents(
       bullish ? "bullish" : "bearish",
       DIVERGENCE_LABELS[divergence.type],
       `Swing ${bullish ? "lows" : "highs"} ${a.timestamp.slice(0, 10)} → ${b.timestamp.slice(0, 10)}: price ${fmt(priceA)} → ${fmt(priceB)}, RSI 14 ${fmt(rsi14[divergence.fromIndex]!)} → ${fmt(rsi14[divergence.toIndex]!)}`,
+    );
+  }
+
+  // MACD divergence, same swing pairs and date treatment as RSI.
+  for (const divergence of divergences(sorted, m.macd, 3, 3, 60)) {
+    const bullish = divergence.type.endsWith("bullish");
+    const a = sorted[divergence.fromIndex]!;
+    const b = sorted[divergence.toIndex]!;
+    const priceA = bullish ? a.low : a.high;
+    const priceB = bullish ? b.low : b.high;
+    push(
+      divergence.toIndex + 3,
+      "macd-divergence",
+      bullish ? "bullish" : "bearish",
+      `MACD ${divergence.type.replaceAll("-", " ")} divergence`,
+      `Swing ${bullish ? "lows" : "highs"} ${a.timestamp.slice(0, 10)} → ${b.timestamp.slice(0, 10)}: price ${fmt(priceA)} → ${fmt(priceB)}, MACD ${fmt(m.macd[divergence.fromIndex]!)} → ${fmt(m.macd[divergence.toIndex]!)}`,
     );
   }
 

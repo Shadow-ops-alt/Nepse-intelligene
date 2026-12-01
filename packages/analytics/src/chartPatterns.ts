@@ -73,8 +73,8 @@ export interface ChartPatternOptions {
 }
 
 const NAMES: Record<ChartPatternType, string> = {
-  "double-top": "Double top",
-  "double-bottom": "Double bottom",
+  "double-top": "Double top (M)",
+  "double-bottom": "Double bottom (W)",
   "triple-top": "Triple top",
   "triple-bottom": "Triple bottom",
   "head-and-shoulders": "Head and shoulders",

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import type { Company } from "../types";
 import { Icon } from "./icons";
+import { searchFeatures } from "../searchIndex";
 
 export interface PaletteCommand {
   id: string;
@@ -12,7 +13,7 @@ export interface PaletteCommand {
 
 interface Entry {
   key: string;
-  group: "Go to" | "Companies" | "Actions";
+  group: "Go to" | "Companies" | "Features" | "Actions";
   icon: (props: { className?: string }) => ReactElement;
   primary: string;
   secondary: string;
@@ -55,7 +56,9 @@ export function CommandPalette({
   const entries = useMemo<Entry[]>(() => {
     const needle = query.trim().toUpperCase();
     const matchCommand = (command: PaletteCommand) =>
-      needle === "" || command.label.toUpperCase().includes(needle);
+      needle === "" ||
+      command.label.toUpperCase().includes(needle) ||
+      (command.hint ?? "").toUpperCase().includes(needle);
 
     const pageEntries: Entry[] = pages.filter(matchCommand).map((command) => ({
       key: `page:${command.id}`,
@@ -113,9 +116,24 @@ export function CommandPalette({
       run: command.run,
     }));
 
+    const featureEntries: Entry[] =
+      needle === ""
+        ? []
+        : searchFeatures(query, 10).map((feature) => ({
+            key: `feature:${feature.id}`,
+            group: "Features",
+            icon: Icon.Search,
+            primary: feature.title,
+            secondary: feature.description,
+            meta: feature.group,
+            run: () => {
+              window.location.hash = `#${feature.path}`;
+            },
+          }));
+
     return needle === ""
       ? [...pageEntries, ...actionEntries]
-      : [...companyEntries, ...pageEntries, ...actionEntries];
+      : [...companyEntries, ...featureEntries, ...pageEntries, ...actionEntries];
   }, [query, companies, pages, actions, onOpenSymbol]);
 
   useEffect(() => {
@@ -158,7 +176,7 @@ export function CommandPalette({
           <input
             ref={input}
             className="palette-input"
-            placeholder="Jump to a symbol, company, page or action…"
+            placeholder="Search pages, stocks, indicators, patterns, features…"
             value={query}
             role="combobox"
             aria-expanded="true"
@@ -239,7 +257,7 @@ export function CommandPalette({
             <kbd>Ctrl</kbd> <kbd>K</kbd> toggle
           </span>
           <span style={{ marginLeft: "auto" }}>
-            Searches the local company master only
+            Searches pages, features, indicators, patterns and companies
           </span>
         </div>
       </div>

@@ -245,7 +245,7 @@ https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEP
 If that asset is absent it falls back to the version-pinned name:
 
 ```
-https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-0.7.0-mobile-pack.json
+https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-0.9.0-mobile-pack.json
 ```
 
 The manifest carries `version`, `build`, `latestSession`, `generatedAt` and the
@@ -260,7 +260,7 @@ The overflow menu also has **Check for data updates** for a manual check; the
 manual URL dialog defaults to the zip asset:
 
 ```
-https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-0.7.0-mobile-pack.zip
+https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-0.9.0-mobile-pack.zip
 ```
 
 Before installing, every file listed in the archive's `manifest.json` is
