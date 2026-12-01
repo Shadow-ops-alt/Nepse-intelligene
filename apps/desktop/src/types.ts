@@ -605,6 +605,8 @@ export interface TradeSetup {
   rewardPerShare: number;
   riskReward: number;
   confidence: number;
+  /** Chart-pattern id when the setup comes from a chart pattern. */
+  patternType?: string;
   reasons: string[];
 }
 

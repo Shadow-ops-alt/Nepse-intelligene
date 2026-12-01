@@ -287,8 +287,10 @@ const DIVERGENCE_TYPES: Array<{ name: string; reading: string; tone: "good" | "b
   { name: "Exaggerated bearish", reading: "A marginal higher high in price with a much larger deterioration in the oscillator than usual.", tone: "bad" },
 ];
 
-export function LearnPage() {
-  const [tab, setTab] = useState<LearnTab>("systems");
+export function LearnPage({ initialTab }: { initialTab?: string }) {
+  const [tab, setTab] = useState<LearnTab>(
+    initialTab === "patterns" ? "patterns" : "systems",
+  );
 
   return (
     <div className="stack">

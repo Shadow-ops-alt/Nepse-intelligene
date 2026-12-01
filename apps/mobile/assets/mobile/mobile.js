@@ -27,7 +27,8 @@
   var HIDDEN_NAV = {
     "Backtest": true,
     "Signal desk": true,
-    "Setup scanner": true
+    "Setup scanner": true,
+    "Chart patterns": true
   };
 
   function hideUnsupportedNav() {
@@ -61,7 +62,8 @@
     if (
       hash === "#/backtest" || hash.indexOf("#/backtest/") === 0 ||
       hash === "#/signal-desk" || hash.indexOf("#/signal-desk/") === 0 ||
-      hash === "#/setup-scanner" || hash.indexOf("#/setup-scanner/") === 0
+      hash === "#/setup-scanner" || hash.indexOf("#/setup-scanner/") === 0 ||
+      hash === "#/chart-patterns" || hash.indexOf("#/chart-patterns/") === 0
     ) {
       window.location.hash = "#/market";
     }

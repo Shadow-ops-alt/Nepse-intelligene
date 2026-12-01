@@ -11,6 +11,7 @@ import type {
   BacktestRunResponse,
   BacktestStrategyKind,
 } from "../types";
+import { downloadPythonBacktest } from "../lib/pythonBacktest";
 import {
   Badge,
   Card,
@@ -993,9 +994,24 @@ export function BacktestPage() {
             title="Trades"
             subtitle="Closed trades. A position open at the end of the window is closed at the last stored close."
             action={
-              <span className="muted">
-                {result.trades.length} closed trade{result.trades.length === 1 ? "" : "s"}
-              </span>
+              <div className="row">
+                <span className="muted">
+                  {result.trades.length} closed trade{result.trades.length === 1 ? "" : "s"}
+                </span>
+                <button
+                  type="button"
+                  className="button button-ghost button-small"
+                  title="Download a self-contained Python research report of this backtest. No orders, no broker."
+                  onClick={() =>
+                    downloadPythonBacktest(
+                      result,
+                      strategyInfo?.rule ?? result.strategy.kind,
+                    )
+                  }
+                >
+                  Python backtest export
+                </button>
+              </div>
             }
           >
             {result.trades.length === 0 ? (

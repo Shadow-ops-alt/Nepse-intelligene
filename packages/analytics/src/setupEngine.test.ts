@@ -138,6 +138,7 @@ describe("trade setup engine", () => {
     const pattern = setups.find((setup) => setup.system === "chart-pattern");
     expect(pattern).toBeDefined();
     expect(pattern!.side).toBe("buy");
+    expect(pattern!.patternType).toBeDefined();
     expectGeometry(setups);
   });
 

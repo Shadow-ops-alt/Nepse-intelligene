@@ -57,6 +57,23 @@ three resistances with touch indexes, slope, distance and a `broken` flag.
 `labeledSwings` labels consecutive swing highs as HH/LH and swing lows as HL/LL.
 Both are exposed in the API and used by the trendline setups.
 
+## Chart Pattern Scanner
+
+The **Chart patterns** page scans the liquid universe for one best chart pattern
+per symbol. It filters by pattern type (W/M, H&S, triangles, wedges, flags,
+pennants, cups, rounding), side, confirmed/forming status, confidence and scan
+depth. Each row shows the neckline, stop, two targets, reward:risk and the
+pattern's bias/category. The reference card explains every pattern.
+
+## Python exports
+
+- **Single setup** — Company → Trade setups → Python research export writes the
+  selected setup's geometry.
+- **Backtest run** — Backtest → Trades → Python backtest export writes a
+  self-contained script with the strategy, period, metrics, trade log, equity
+  curve and an optional matplotlib chart. It reproduces the exact run; it does
+  not re-detect signals, place orders or connect to a broker.
+
 ## Scanner vs Signal Desk
 
 - **Signal Desk** — one ranked row per symbol, combining trend, pattern, SMC,

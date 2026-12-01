@@ -49,6 +49,7 @@ import { DataQualityPage } from "./pages/DataQualityPage";
 import { LearnPage } from "./pages/LearnPage";
 import { SignalDeskPage } from "./pages/SignalDeskPage";
 import { SetupScannerPage } from "./pages/SetupScannerPage";
+import { ChartPatternScannerPage } from "./pages/ChartPatternScannerPage";
 import { ExplorePage } from "./pages/ExplorePage";
 import { useAlerts } from "./alerts";
 
@@ -127,6 +128,14 @@ const RESEARCH: NavItem[] = [
     label: "Setup scanner",
     title: "Setup scanner",
     crumb: "Every SMC, ICT, Wyckoff, VSA, trendline, S/R, divergence and pattern setup with entry, stop and targets",
+    icon: Icon.Candles,
+    key: "",
+  },
+  {
+    path: "/chart-patterns",
+    label: "Chart patterns",
+    title: "Chart pattern scanner",
+    crumb: "W, M, head and shoulders, triangles, wedges, flags and cups across the liquid universe",
     icon: Icon.Candles,
     key: "",
   },
@@ -464,7 +473,7 @@ export function App() {
   } else if (page === "companies") {
     content = <CompaniesPage onOpenSymbol={openSymbol} />;
   } else if (page === "learn") {
-    content = <LearnPage />;
+    content = <LearnPage initialTab={segments[1]} />;
   } else if (page === "signal-desk") {
     content = <SignalDeskPage onOpenSymbol={openSymbol} />;
   } else if (page === "setup-scanner") {
@@ -474,6 +483,8 @@ export function App() {
         onOpenSettings={() => navigate("/settings")}
       />
     );
+  } else if (page === "chart-patterns") {
+    content = <ChartPatternScannerPage onOpenSymbol={openSymbol} />;
   } else if (page === "explore") {
     content = <ExplorePage />;
   } else if (page === "screener") {

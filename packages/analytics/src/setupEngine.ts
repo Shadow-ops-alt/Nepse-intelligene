@@ -65,6 +65,8 @@ export interface TradeSetup {
   rewardPerShare: number;
   riskReward: number;
   confidence: number;
+  /** Chart-pattern id (double-top, head-and-shoulders, …) when applicable. */
+  patternType?: string;
   reasons: string[];
 }
 
@@ -125,6 +127,7 @@ interface SetupDraft {
   stop: number;
   target?: number;
   confidence: number;
+  patternType?: string;
   reasons: string[];
 }
 
@@ -169,6 +172,7 @@ function buildSetup(
     rewardPerShare: round(reward),
     riskReward: round(riskReward, 2),
     confidence: round(clamp(draft.confidence, 0, 100), 0),
+    ...(draft.patternType ? { patternType: draft.patternType } : {}),
     reasons: draft.reasons,
   };
 }
@@ -815,6 +819,7 @@ function chartPatternSetups(
       stop: pattern.neckline - (buy ? 1 : -1) * risk,
       target: pattern.target,
       confidence: pattern.confidence * 100,
+      patternType: pattern.type,
       reasons: [
         `${pattern.name} (${pattern.status})`,
         `neckline ${round(pattern.neckline)}, measured move ${round(pattern.target)}`,
