@@ -446,11 +446,31 @@ export function PriceChart({
 
   const series = useMemo(() => normalise(candles), [candles]);
   const dates = useMemo(() => series.map(day), [series]);
-  const seriesIdentity = useRef(series);
-  if (seriesIdentity.current !== series) {
-    seriesIdentity.current = series;
+  // A provisional live bar updates the candles every few seconds during market
+  // hours. That is the same chart receiving new data, not a different series,
+  // so the saved zoom must survive it. Reset only when the chart identity
+  // actually changes: another symbol, a different first session, or a shorter
+  // history (a different window was loaded).
+  const seriesIdentity = useRef<{
+    key: string | null;
+    first: string | null;
+    length: number;
+  } | null>(null);
+  const firstDay = series[0] ? day(series[0]!) : null;
+  const previousIdentity = seriesIdentity.current;
+  if (
+    previousIdentity === null ||
+    previousIdentity.key !== drawingKey ||
+    previousIdentity.first !== firstDay ||
+    series.length < previousIdentity.length
+  ) {
     savedRange.current = null;
   }
+  seriesIdentity.current = {
+    key: drawingKey,
+    first: firstDay,
+    length: series.length,
+  };
 
   const closes = useMemo(() => series.map((c) => c.close), [series]);
 

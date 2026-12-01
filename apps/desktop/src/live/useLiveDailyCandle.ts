@@ -30,6 +30,19 @@ const IDLE: LiveDailyCandleState = {
   error: null,
 };
 
+/** True when a poll returned the same session numbers as before. */
+function sameSessionBar(a: LiveSessionBar, b: LiveSessionBar): boolean {
+  return (
+    a.session === b.session &&
+    a.open === b.open &&
+    a.high === b.high &&
+    a.low === b.low &&
+    a.ltp === b.ltp &&
+    a.volume === b.volume &&
+    (a.turnover ?? null) === (b.turnover ?? null)
+  );
+}
+
 export function useLiveDailyCandle(symbol: string | null): LiveDailyCandleState {
   const key = symbol?.trim().toUpperCase() ?? null;
   const [state, setState] = useState<LiveDailyCandleState>(IDLE);
@@ -51,25 +64,31 @@ export function useLiveDailyCandle(symbol: string | null): LiveDailyCandleState 
           openRef.current = data.marketOpen;
           if (!cancelled) {
             const session = nptSessionDate(row?.lastTradedAt ?? data.asOf);
-            setState({
+            const nextBar: LiveSessionBar | null =
+              row && session
+                ? {
+                    session,
+                    open: row.open,
+                    high: row.high,
+                    low: row.low,
+                    ltp: row.ltp,
+                    volume: row.volume,
+                    turnover: row.turnover,
+                  }
+                : null;
+            setState((prev) => ({
               quote: row ?? null,
+              // Keep the same bar object when nothing traded, so the chart is
+              // not rebuilt on every idle poll.
               bar:
-                row && session
-                  ? {
-                      session,
-                      open: row.open,
-                      high: row.high,
-                      low: row.low,
-                      ltp: row.ltp,
-                      volume: row.volume,
-                      turnover: row.turnover,
-                    }
-                  : null,
+                prev.bar && nextBar && sameSessionBar(prev.bar, nextBar)
+                  ? prev.bar
+                  : nextBar,
               asOf: data.asOf,
               marketOpen: data.marketOpen,
               enabled: data.enabled,
               error: data.lastError,
-            });
+            }));
           }
         } catch (cause) {
           if (!cancelled) {
