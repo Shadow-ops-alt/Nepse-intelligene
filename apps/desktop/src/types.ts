@@ -1078,9 +1078,34 @@ export interface StocksProCard {
   trend: "up" | "down" | "sideways" | null;
   rsi14: number | null;
   atrPercent: number | null;
+  high52w: number | null;
+  low52w: number | null;
+  position52w: number | null;
+  distanceFromHigh52w: number | null;
   setup: StocksProSetup | null;
+  ai: StocksProAi;
   scenarios: StocksProScenario[];
   tags: string[];
+}
+
+export type StocksProPhase =
+  | "ACCUMULATION"
+  | "EARLY_MARKUP"
+  | "LATE_MARKUP"
+  | "DISTRIBUTION";
+
+export interface StocksProAi {
+  signal: "Positive" | "Neutral" | "Negative";
+  accumulation: "Strong" | "Moderate" | "Weak";
+  distribution: "High" | "Medium" | "Low" | "None";
+  smartMoney: "High" | "Medium" | "Low" | "None";
+  breakout: "High" | "Medium" | "Low";
+  rsi: number | null;
+  pump: boolean;
+  dump: boolean;
+  nearSupport: boolean;
+  consolidating: boolean;
+  phase: StocksProPhase | null;
 }
 
 export interface StocksProSector {
@@ -1089,6 +1114,7 @@ export interface StocksProSector {
   avgChange: number | null;
   avgScore: number | null;
   avgVolumeRatio: number | null;
+  strength: number;
   leaders: Array<{
     symbol: string;
     score: number;

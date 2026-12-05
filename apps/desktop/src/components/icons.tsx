@@ -197,6 +197,15 @@ export const Icon = {
     ),
   Moon: (p: IconProps) =>
     base([<path key="a" d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />], p),
+  More: (p: IconProps) =>
+    base(
+      [
+        <circle key="a" cx="5" cy="12" r="1.6" />,
+        <circle key="b" cx="12" cy="12" r="1.6" />,
+        <circle key="c" cx="19" cy="12" r="1.6" />,
+      ],
+      { fill: "currentColor", strokeWidth: 0, ...p },
+    ),
   Monitor: (p: IconProps) =>
     base(
       [

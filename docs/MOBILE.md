@@ -57,11 +57,20 @@ Use a viewport of 360-430 CSS pixels wide (390x844 is the reference size).
 
 - The sidebar is a drawer opened by the menu button in the top bar. It closes
   on navigation, backdrop tap and Escape.
-- No horizontal page scroll on Market, a company page (including the
-  Candlestick patterns tab) and Data. Tables and the chart drawing toolbar
-  scroll inside their own containers.
+- The bottom bar has five primary destinations plus More (Home, Market, Stocks,
+  Screens, Levels, More). More opens a bottom sheet with Signals, RRG, Sector
+  rotation, Events, Watchlist, Portfolio, Alerts, Data pack and Settings, plus
+  the full menu. The bar is hidden above 900px.
+- The dashboard (`#/dashboard`, and `#/mobile` in the Android shell) opens by
+  default. It shows the NEPSE index strip, a market-today summary with one
+  primary action, grouped feature tiles with counts, and a collapsed More tools
+  section. The same dashboard is the desktop landing page.
+- No horizontal page scroll on the dashboard, Stocks Pro, Signals, Screens,
+  Market, a company page (including the Candlestick patterns tab) and Data.
+  Tables and the chart drawing toolbar scroll inside their own containers.
 - The top bar, breadcrumbs, action buttons, segmented controls and cards wrap
-  or stack instead of widening the page.
+  or stack instead of widening the page. Page-level titles do not repeat the
+  top-bar title; filters and advanced controls live behind disclosures.
 - Charts fill the card width and keep a usable height.
 - The intraday chart is usable at 360-430px: the 1m, 2m, 3m, 5m, 10m, 15m,
   30m and 1h intervals all render, and the indicator toolbar scrolls

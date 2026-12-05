@@ -74,7 +74,7 @@ import {
 
 const COMPANY_OVERLAYS: Overlay[] = ["sma20", "sma50", "sma200"];
 const COMPANY_STUDIES: Study[] = ["volume", "rsi"];
-const COMPANY_ANALYSIS: Analysis[] = ["sr", "patterns"];
+const COMPANY_ANALYSIS: Analysis[] = ["patterns"];
 
 interface WatchlistResponse {
   symbols: string[];
@@ -310,12 +310,12 @@ export function CompanyPage({
               {symbol}
               {company && <span className="muted"> · {company.name}</span>}
             </div>
-            <div className="row" style={{ marginTop: 4 }}>
-              <Badge>{company?.sector ?? "Unknown sector"}</Badge>
-              <Badge>{company?.instrumentType ?? "Unknown type"}</Badge>
-              <Badge tone={company?.status === "active" ? "good" : "warn"}>
+            <div className="company-meta-row">
+              <span className="muted small">
+                {company?.sector ?? "Unknown sector"} ·{" "}
+                {company?.instrumentType ?? "Unknown type"} ·{" "}
                 {company?.status ?? "unknown status"}
-              </Badge>
+              </span>
               {provenance && (
                 <DataStateBadge
                   state={provenance.state}
@@ -377,7 +377,7 @@ export function CompanyPage({
             </Notice>
           )}
 
-          <div className="stats-row">
+          <div className="stats-row company-stats">
             <Stat
               label="52-week range"
               value={<span className="num">{pct(profile?.position52w, 0)}</span>}
@@ -420,21 +420,27 @@ export function CompanyPage({
                       : "neutral zone"
               }
             />
-            <Stat
-              label="Volatility 3M"
-              value={pct(profile?.volatility3M)}
-              hint={`annualised · ${profile?.sessionsPerYear ?? "—"} sessions/yr measured`}
-            />
-            <Stat
-              label="Beta vs NEPSE"
-              value={risk ? risk.beta.toFixed(2) : "—"}
-              hint={
-                risk
-                  ? `correlation ${risk.correlation.toFixed(2)} · ${risk.observations} common sessions`
-                  : "needs 30 common sessions"
-              }
-            />
           </div>
+
+          <details className="company-risk-detail">
+            <summary>Risk detail</summary>
+            <div className="stats-row">
+              <Stat
+                label="Volatility 3M"
+                value={pct(profile?.volatility3M)}
+                hint={`annualised · ${profile?.sessionsPerYear ?? "—"} sessions/yr measured`}
+              />
+              <Stat
+                label="Beta vs NEPSE"
+                value={risk ? risk.beta.toFixed(2) : "—"}
+                hint={
+                  risk
+                    ? `correlation ${risk.correlation.toFixed(2)} · ${risk.observations} common sessions`
+                    : "needs 30 common sessions"
+                }
+              />
+            </div>
+          </details>
 
           <div className="grid main-side">
             <Card
@@ -448,32 +454,37 @@ export function CompanyPage({
               }
               action={
                 <div className="row">
-                  <Segmented<ChartStyle>
-                    label="Chart style"
-                    value={chartStyle}
-                    onChange={setChartStyle}
-                    items={[
-                      { value: "candles", label: "Candles" },
-                      { value: "heikin", label: "Heikin" },
-                      { value: "line", label: "Line" },
-                    ]}
-                  />
-                  <button
-                    type="button"
-                    className="toggle-chip"
-                    aria-pressed={adjusted}
-                    disabled={timeframe !== "1D"}
-                    title="Adjust past prices for bonus, right and split actions that have an ex-date"
-                    onClick={() => setAdjusted((value) => !value)}
-                  >
-                    Adjusted
-                  </button>
                   <Segmented
                     label="Chart timeframe"
                     value={timeframe}
                     onChange={setTimeframe}
                     items={TIMEFRAME_OPTIONS}
                   />
+                  <details className="chart-options">
+                    <summary>Options</summary>
+                    <div className="chart-options-body">
+                      <Segmented<ChartStyle>
+                        label="Chart style"
+                        value={chartStyle}
+                        onChange={setChartStyle}
+                        items={[
+                          { value: "candles", label: "Candles" },
+                          { value: "heikin", label: "Heikin" },
+                          { value: "line", label: "Line" },
+                        ]}
+                      />
+                      <button
+                        type="button"
+                        className="toggle-chip"
+                        aria-pressed={adjusted}
+                        disabled={timeframe !== "1D"}
+                        title="Adjust past prices for bonus, right and split actions that have an ex-date"
+                        onClick={() => setAdjusted((value) => !value)}
+                      >
+                        Adjusted
+                      </button>
+                    </div>
+                  </details>
                 </div>
               }
               footer={

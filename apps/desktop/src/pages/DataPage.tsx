@@ -958,7 +958,6 @@ export function DataPage({
       >
         <div className="data-status-top">
           <div className="data-status-copy">
-            <p className="data-eyebrow">Data &amp; updates</p>
             <h1 className="data-title">
               {statusTitle(refresh, refreshState.loading)}
             </h1>
@@ -987,6 +986,12 @@ export function DataPage({
                     ? "Retry now"
                     : "Check for updates"}
             </button>
+          </div>
+        </div>
+
+        <details className="data-advanced">
+          <summary>Advanced update options</summary>
+          <div className="data-advanced-body">
             <button
               className="button button-ghost"
               disabled={!canRun}
@@ -1003,14 +1008,13 @@ export function DataPage({
             >
               Re-download archive
             </button>
+            <p className="data-action-note">
+              Prices, indices, floorsheet, news and IPOs import first. The
+              company profile and fundamentals pass is slower (10–25 minutes)
+              and can be run separately.
+            </p>
           </div>
-        </div>
-
-        <p className="data-action-note">
-          Prices, indices, floorsheet, news and IPOs import first. The company
-          profile and fundamentals pass is slower (10–25 minutes) and can be
-          run separately.
-        </p>
+        </details>
 
         {refresh?.running && (
           <>

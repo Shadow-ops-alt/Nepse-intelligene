@@ -724,3 +724,62 @@
     font-size: 12px;
   }
 }
+
+/* Secondary update actions stay one disclosure below the primary check. */
+.data-advanced {
+  margin-top: 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.data-advanced > summary {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.data-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.data-advanced-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.data-advanced-body .data-action-note {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+}
+
+@media (max-width: 900px) {
+  .data-status {
+    padding: 16px;
+  }
+
+  .data-status-top {
+    gap: 14px;
+  }
+
+  .data-status-actions {
+    justify-content: flex-start;
+    width: 100%;
+    max-width: none;
+  }
+
+  .data-status-actions .button {
+    min-height: 44px;
+  }
+
+  .data-advanced-body .button {
+    min-height: 40px;
+  }
+}

@@ -11,7 +11,6 @@ import {
   Badge,
   Card,
   EmptyState,
-  MiniStats,
   Notice,
   Spinner,
 } from "../components/ui";
@@ -123,39 +122,38 @@ export function TechnicalScreensPage({
   }
 
   return (
-    <div className="stack">
-      <Card
-        title="Technical screens"
-        subtitle="Fifteen plain rules over the daily closes — no forecast, no ranking. Tap a screen to see the companies that match it today."
-        action={
-          <div className="row">
-            <Badge tone="neutral">
-              EOD {latestSession || "—"}
-            </Badge>
-            <button
-              type="button"
-              className="button"
-              onClick={state.reload}
-              disabled={state.loading}
-            >
-              {state.loading ? "Scanning…" : "Rescan"}
-            </button>
-          </div>
-        }
-      >
-        <MiniStats
-          items={[
-            { label: "Companies", value: rows.length },
-            { label: "Screens", value: summaries.length },
-            { label: "Matches", value: stats.total },
-            {
-              label: "Most matches",
-              value: stats.top ? `${stats.top.label} (${stats.top.count})` : "—",
-            },
-          ]}
-        />
+    <div className="stack screens-page">
+      <section className="pro-summary" aria-label="Technical screens summary">
+        <div className="pro-summary-copy">
+          <span className="pro-eyebrow">
+            Technical screens · EOD {latestSession || "—"}
+          </span>
+          <p className="pro-summary-line">
+            {rows.length} companies · {summaries.length} plain rules ·{" "}
+            {stats.total.toLocaleString("en-US")} matches
+          </p>
+          <p className="pro-summary-meta">
+            {stats.top
+              ? `Most matches: ${stats.top.label} (${stats.top.count}). `
+              : ""}
+            A match means the rule was true on the last stored session. It is a
+            description of past prices, not advice.
+          </p>
+        </div>
+        <div className="pro-summary-badges">
+          <Badge tone="neutral">EOD {latestSession || "—"}</Badge>
+          <button
+            type="button"
+            className="button button-small"
+            onClick={state.reload}
+            disabled={state.loading}
+          >
+            {state.loading ? "Scanning…" : "Rescan"}
+          </button>
+        </div>
+      </section>
 
-        {staleSnapshot && (
+      {staleSnapshot && (
           <Notice tone="warn">
             This snapshot predates some screen inputs. Ichimoku, stochastic and
             oversold-bounce matches may read zero until the data pack or API is
@@ -163,12 +161,7 @@ export function TechnicalScreensPage({
           </Notice>
         )}
 
-        <Notice tone="info">
-          A match means the rule is true on the last stored session. It is a
-          description of past prices, not a buy or sell recommendation; illiquid
-          companies can match for a single print.
-        </Notice>
-
+      <div className="screen-groups">
         {GROUPS.map((group) => {
           const screens = TECHNICAL_SCREENS.filter(
             (screen) => screen.group === group.id,
@@ -223,7 +216,17 @@ export function TechnicalScreensPage({
             </section>
           );
         })}
-      </Card>
+      </div>
+
+      <details className="pro-about">
+        <summary>How screens work · rule-based, not advice</summary>
+        <p>
+          Each screen is a plain rule over stored daily closes — no forecast and
+          no ranking. A match is a description of the last stored session, not a
+          buy or sell recommendation; illiquid companies can match on a single
+          print.
+        </p>
+      </details>
 
       {selectedScreen && (
         <div id="screen-results">

@@ -39,6 +39,31 @@ export interface StocksProSetup {
   reasons: string[];
 }
 
+export type StocksProPhase =
+  | "ACCUMULATION"
+  | "EARLY_MARKUP"
+  | "LATE_MARKUP"
+  | "DISTRIBUTION";
+
+/**
+ * A transparent, rule-based read of the stored session. Every value is
+ * derived from the same screener/signal rows shown on the card, so the pills
+ * cannot contradict the numbers beside them. None of it is a prediction.
+ */
+export interface StocksProAi {
+  signal: "Positive" | "Neutral" | "Negative";
+  accumulation: "Strong" | "Moderate" | "Weak";
+  distribution: "High" | "Medium" | "Low" | "None";
+  smartMoney: "High" | "Medium" | "Low" | "None";
+  breakout: "High" | "Medium" | "Low";
+  rsi: number | null;
+  pump: boolean;
+  dump: boolean;
+  nearSupport: boolean;
+  consolidating: boolean;
+  phase: StocksProPhase | null;
+}
+
 export interface StocksProCard {
   symbol: string;
   name: string;
@@ -58,7 +83,12 @@ export interface StocksProCard {
   trend: ScreenerRow["trend"];
   rsi14: number | null;
   atrPercent: number | null;
+  high52w: number | null;
+  low52w: number | null;
+  position52w: number | null;
+  distanceFromHigh52w: number | null;
   setup: StocksProSetup | null;
+  ai: StocksProAi;
   scenarios: StocksProScenario[];
   tags: string[];
 }
@@ -69,6 +99,8 @@ export interface StocksProSector {
   avgChange: number | null;
   avgScore: number | null;
   avgVolumeRatio: number | null;
+  /** 0–100 roll-up of average move and signal score, for the strength pill. */
+  strength: number;
   leaders: Array<{
     symbol: string;
     score: number;
@@ -171,6 +203,132 @@ function tagsFor(
   else if (screen?.aboveSma20 === false) tags.push("Below SMA 20");
   if (wyckoff.includes("accumul")) tags.push("Base forming");
   return [...new Set(tags)].slice(0, 8);
+}
+
+function aiFor(
+  row: SignalDeskRow,
+  screen: ScreenerRow | undefined,
+): StocksProAi {
+  const volumeRatio = screen?.volumeRatio ?? null;
+  const rsi = screen?.rsi14 ?? null;
+  const change = row.changePercent ?? screen?.changePercent ?? null;
+  const wyckoff = row.wyckoff.toLowerCase();
+  const signals = row.signals.join(" ").toLowerCase();
+
+  let smartScore = 0;
+  if (/order block/.test(signals)) smartScore += 2;
+  if (/liquidity|sweep/.test(signals)) smartScore += 2;
+  if (/\bbos\b|choch|market structure/.test(signals)) smartScore += 1;
+  if (/fair value|imbalance|fvg/.test(signals)) smartScore += 1;
+  if (volumeRatio !== null && volumeRatio >= 2) smartScore += 2;
+  else if (volumeRatio !== null && volumeRatio >= 1.5) smartScore += 1;
+  if (/accumul|markup/.test(wyckoff)) smartScore += 1;
+  if (row.grade === "A") smartScore += 1;
+  const smartMoney =
+    smartScore >= 5
+      ? "High"
+      : smartScore >= 3
+        ? "Medium"
+        : smartScore >= 1
+          ? "Low"
+          : "None";
+
+  let accumulation = 0;
+  if (/accumul/.test(wyckoff)) accumulation += 2;
+  if (screen?.aboveSma20 === true) accumulation += 1;
+  if ((screen?.upDays3 ?? 0) >= 2) accumulation += 1;
+  if (volumeRatio !== null && volumeRatio >= 1.3) accumulation += 1;
+  if (rsi !== null && rsi >= 45 && rsi <= 65) accumulation += 1;
+  if (screen?.macdState === "bullish") accumulation += 1;
+  const accumulationLabel =
+    accumulation >= 5 ? "Strong" : accumulation >= 3 ? "Moderate" : "Weak";
+
+  let distribution = 0;
+  if (/distribut|markdown/.test(wyckoff)) distribution += 3;
+  if (screen?.aboveSma20 === false) distribution += 1;
+  if ((screen?.upDays3 ?? 3) <= 1) distribution += 1;
+  if (volumeRatio !== null && volumeRatio >= 1.3 && (change ?? 0) < 0) {
+    distribution += 1;
+  }
+  if (rsi !== null && rsi > 70) distribution += 1;
+  if (screen?.macdState === "bearish") distribution += 1;
+  const distributionLabel =
+    distribution >= 5
+      ? "High"
+      : distribution >= 3
+        ? "Medium"
+        : distribution >= 1
+          ? "Low"
+          : "None";
+
+  const distanceHigh = screen?.distanceFromHigh52w ?? null;
+  const position = screen?.position52w ?? null;
+  const rawBreakout =
+    screen?.volumeBreakout === true ||
+    (distanceHigh !== null &&
+      distanceHigh <= 3 &&
+      (volumeRatio ?? 0) >= 1.2)
+      ? "High"
+      : (screen?.aboveSma20 === true && (position ?? 0) >= 70) ||
+          (screen?.aboveSma20 === true && (rsi ?? 0) >= 55)
+        ? "Medium"
+        : "Low";
+  // A 20-session volume breakout inside a longer downtrend is an early
+  // reversal clue, not a confirmed breakout; keep it at Medium.
+  const breakout =
+    rawBreakout === "High" && screen?.aboveSma20 !== true
+      ? "Medium"
+      : rawBreakout;
+
+  const pump =
+    (change ?? 0) >= 9.5 || ((volumeRatio ?? 0) >= 5 && (change ?? 0) >= 5);
+  const dump =
+    (change ?? 0) <= -9.5 || ((volumeRatio ?? 0) >= 5 && (change ?? 0) <= -5);
+  const nearSupport =
+    position !== null && position <= 20 && (rsi ?? 100) <= 45;
+  const consolidating =
+    screen?.atrPercent != null &&
+    screen.atrPercent <= 2.5 &&
+    (screen.avgAbsMove20 ?? 99) <= 2.5 &&
+    screen.volumeBreakout !== true;
+
+  let phase: StocksProAi["phase"] = null;
+  if (/accumul/.test(wyckoff)) phase = "ACCUMULATION";
+  else if (/distribut/.test(wyckoff)) phase = "DISTRIBUTION";
+  else if (distributionLabel === "High") phase = "DISTRIBUTION";
+  else if (breakout === "High" && screen?.aboveSma20 === true) {
+    phase = "EARLY_MARKUP";
+  } else if (accumulationLabel === "Strong") {
+    phase = "ACCUMULATION";
+  } else if ((position ?? 0) >= 85 && (rsi ?? 0) >= 65) {
+    phase = "LATE_MARKUP";
+  } else if (
+    screen?.volumeBreakout === true ||
+    (screen?.aboveSma20 === true &&
+      (position ?? 100) < 80 &&
+      (volumeRatio ?? 0) >= 1.5)
+  ) {
+    phase = "EARLY_MARKUP";
+  }
+
+  return {
+    signal:
+      row.bias === "bullish"
+        ? "Positive"
+        : row.bias === "bearish"
+          ? "Negative"
+          : "Neutral",
+    accumulation: accumulationLabel,
+    distribution: distributionLabel,
+    smartMoney,
+    breakout,
+    rsi,
+    pump,
+    dump,
+    nearSupport,
+    consolidating,
+    phase,
+  };
 }
 
 function setupFor(row: SignalDeskRow): StocksProSetup | null {
@@ -290,13 +448,26 @@ export function buildStocksPro(
       trend: row.trend ?? screen?.trend ?? null,
       rsi14: screen?.rsi14 ?? null,
       atrPercent: screen?.atrPercent ?? null,
+      high52w: screen?.high52w ?? null,
+      low52w: screen?.low52w ?? null,
+      position52w: screen?.position52w ?? null,
+      distanceFromHigh52w: screen?.distanceFromHigh52w ?? null,
       setup,
+      ai: aiFor(row, screen),
       scenarios: scenariosFor(row, screen, setup),
       tags: tagsFor(row, screen, group),
     });
   }
+  const groupOrder: Record<StocksProGroup, number> = {
+    positive: 0,
+    mixed: 1,
+    risk: 2,
+  };
   cards.sort(
-    (a, b) => b.score - a.score || a.symbol.localeCompare(b.symbol),
+    (a, b) =>
+      groupOrder[a.group] - groupOrder[b.group] ||
+      b.score - a.score ||
+      a.symbol.localeCompare(b.symbol),
   );
 
   const bySector = new Map<string, StocksProCard[]>();
@@ -314,21 +485,34 @@ export function buildStocksPro(
       const volumes = list
         .map((card) => card.volumeRatio)
         .filter((value): value is number => value !== null);
+      const avgChange =
+        changes.length > 0
+          ? round(changes.reduce((sum, value) => sum + value, 0) / changes.length, 2)
+          : null;
+      const avgScore =
+        scores.length > 0
+          ? round(scores.reduce((sum, value) => sum + value, 0) / scores.length, 1)
+          : null;
       return {
         name,
         count: list.length,
-        avgChange:
-          changes.length > 0
-            ? round(changes.reduce((sum, value) => sum + value, 0) / changes.length, 2)
-            : null,
-        avgScore:
-          scores.length > 0
-            ? round(scores.reduce((sum, value) => sum + value, 0) / scores.length, 1)
-            : null,
+        avgChange,
+        avgScore,
         avgVolumeRatio:
           volumes.length > 0
             ? round(volumes.reduce((sum, value) => sum + value, 0) / volumes.length, 2)
             : null,
+        strength: Math.max(
+          0,
+          Math.min(
+            100,
+            Math.round(
+              50 +
+                (avgChange ?? 0) * 8 +
+                ((avgScore ?? 50) - 50) * 0.4,
+            ),
+          ),
+        ),
         leaders: [...list]
           .sort((a, b) => b.score - a.score)
           .slice(0, 3)

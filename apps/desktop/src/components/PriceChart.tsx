@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AreaSeries,
+  BarSeries,
   CandlestickSeries,
   HistogramSeries,
   LineSeries,
   LineStyle,
+  PriceScaleMode,
   createChart,
   createSeriesMarkers,
   type IChartApi,
@@ -231,6 +233,22 @@ export type Analysis =
   | "patterns"
   | "smc";
 export type ChartRange = "1M" | "3M" | "6M" | "1Y" | "3Y" | "5Y" | "ALL";
+export type ChartStyle =
+  | "candles"
+  | "hollow"
+  | "heikin"
+  | "bars"
+  | "line"
+  | "area";
+
+const CHART_STYLE_LABEL: Record<ChartStyle, string> = {
+  candles: "Candles",
+  hollow: "Hollow candles",
+  heikin: "Heikin Ashi",
+  bars: "Bars",
+  line: "Line",
+  area: "Area",
+};
 
 export interface ChartMarker {
   time: string;
@@ -339,6 +357,27 @@ function normalise(candles: Candle[]): Candle[] {
     byDay.set(day(candle), candle);
   }
   return [...byDay.values()];
+}
+
+/** Heikin Ashi transform of the normalised bars (same time axis). */
+function heikinAshi(candles: Candle[]): Array<{
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}> {
+  let previousOpen = 0;
+  let previousClose = 0;
+  return candles.map((candle, index) => {
+    const close = (candle.open + candle.high + candle.low + candle.close) / 4;
+    const open =
+      index === 0 ? (candle.open + candle.close) / 2 : (previousOpen + previousClose) / 2;
+    const high = Math.max(candle.high, open, close);
+    const low = Math.min(candle.low, open, close);
+    previousOpen = open;
+    previousClose = close;
+    return { open, high, low, close };
+  });
 }
 
 /** Least-squares price line through pivots, used to outline a pattern. */
@@ -463,13 +502,20 @@ export function PriceChart({
   } | null>(null);
   const { resolved } = useTheme();
   const [range, setRange] = useState<ChartRange>(defaultRange);
+  const [chartStyle, setChartStyle] = useState<ChartStyle>(
+    variant === "area" ? "area" : "candles",
+  );
+  const [fullscreen, setFullscreen] = useState(false);
+  const [logScale, setLogScale] = useState(false);
+  const [showLegend, setShowLegend] = useState(true);
+  const [indicatorQuery, setIndicatorQuery] = useState("");
   const [overlays, setOverlays] = useState<Overlay[]>(defaultOverlays);
   const [studies, setStudies] = useState<Study[]>(
     showVolume ? defaultStudies : defaultStudies.filter((s) => s !== "volume"),
   );
   const [analysis, setAnalysis] = useState<Analysis[]>(defaultAnalysis);
   const [divergenceOscillator, setDivergenceOscillator] = useState<OscillatorId>("rsi");
-  const [showMarkers, setShowMarkers] = useState(markers.length > 0);
+  const [showMarkers, setShowMarkers] = useState(false);
   const [showPatternZones, setShowPatternZones] = useState(false);
   const [legend, setLegend] = useState<LegendState | null>(null);
   const [panel, setPanel] = useState<"none" | "indicators" | "analysis">("none");
@@ -493,6 +539,7 @@ export function PriceChart({
 
   const series = useMemo(() => normalise(candles), [candles]);
   const dates = useMemo(() => series.map(day), [series]);
+  const candleStyle = chartStyle !== "line" && chartStyle !== "area";
   // A provisional live bar updates the candles every few seconds during market
   // hours. That is the same chart receiving new data, not a different series,
   // so the saved zoom must survive it. Reset only when the chart identity
@@ -893,7 +940,7 @@ export function PriceChart({
   // each detected pattern. Only the most recent hits are drawn so a long
   // history cannot bury the price action.
   const patternShapes = useMemo<AutoShape[]>(() => {
-    if (!showPatternZones || variant !== "candles") return [];
+    if (!showPatternZones || !candleStyle) return [];
     const indexByTime = new Map(dates.map((date, index) => [date, index]));
     const recent = markers.filter((marker) => (marker.span ?? 1) > 1).slice(-12);
     const shapes: AutoShape[] = [];
@@ -925,7 +972,7 @@ export function PriceChart({
       });
     }
     return shapes;
-  }, [showPatternZones, variant, markers, dates, series, palette]);
+  }, [showPatternZones, candleStyle, markers, dates, series, palette]);
 
   const autoShapes = useMemo(
     () => [...analysisShapes, ...patternShapes],
@@ -1112,7 +1159,7 @@ export function PriceChart({
       layout: {
         background: { color: "transparent" },
         textColor: palette.text,
-        fontSize: 11,
+        fontSize: 12,
         fontFamily:
           'Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
         attributionLogo: false,
@@ -1151,8 +1198,8 @@ export function PriceChart({
 
     const indexByDay = new Map(series.map((c, i) => [day(c), i]));
 
-    let price: ISeriesApi<"Candlestick"> | ISeriesApi<"Area">;
-    if (variant === "area") {
+    let price: ISeriesApi<SeriesType>;
+    if (chartStyle === "area") {
       const area = instance.addSeries(AreaSeries, {
         lineColor: palette.area,
         topColor: palette.areaTop,
@@ -1162,6 +1209,72 @@ export function PriceChart({
       });
       area.setData(series.map((c) => ({ time: day(c) as Time, value: c.close })));
       price = area;
+    } else if (chartStyle === "line") {
+      const line = instance.addSeries(LineSeries, {
+        color: palette.area,
+        lineWidth: 2,
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+      line.setData(series.map((c) => ({ time: day(c) as Time, value: c.close })));
+      price = line;
+    } else if (chartStyle === "bars") {
+      const bars = instance.addSeries(BarSeries, {
+        upColor: palette.up,
+        downColor: palette.down,
+        thinBars: false,
+        priceLineVisible: false,
+      });
+      bars.setData(
+        series.map((c) => ({
+          time: day(c) as Time,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        })),
+      );
+      price = bars;
+    } else if (chartStyle === "hollow") {
+      const candle = instance.addSeries(CandlestickSeries, {
+        upColor: "rgba(0,0,0,0)",
+        downColor: palette.down,
+        borderVisible: true,
+        borderUpColor: palette.up,
+        borderDownColor: palette.down,
+        wickUpColor: palette.up,
+        wickDownColor: palette.down,
+        priceLineVisible: false,
+      });
+      candle.setData(
+        series.map((c) => ({
+          time: day(c) as Time,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        })),
+      );
+      price = candle;
+    } else if (chartStyle === "heikin") {
+      const candle = instance.addSeries(CandlestickSeries, {
+        upColor: palette.up,
+        downColor: palette.down,
+        borderVisible: false,
+        wickUpColor: palette.up,
+        wickDownColor: palette.down,
+        priceLineVisible: false,
+      });
+      candle.setData(
+        heikinAshi(series).map((c, index) => ({
+          time: day(series[index]!) as Time,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        })),
+      );
+      price = candle;
     } else {
       const candle = instance.addSeries(CandlestickSeries, {
         upColor: palette.up,
@@ -1411,7 +1524,7 @@ export function PriceChart({
     }
 
     const markerList: SeriesMarker<Time>[] = [...analysisMarkers];
-    if (showMarkers && markers.length > 0 && variant === "candles") {
+    if (showMarkers && markers.length > 0 && candleStyle) {
       for (const marker of markers) {
         if (!indexByDay.has(marker.time)) continue;
         markerList.push({
@@ -1482,7 +1595,8 @@ export function PriceChart({
     palette,
     overlays,
     studies,
-    variant,
+    candleStyle,
+    chartStyle,
     showVolume,
     markers,
     showMarkers,
@@ -1529,7 +1643,36 @@ export function PriceChart({
           maximumFractionDigits: digits,
         });
 
-  const drawingEnabled = drawingKey !== null && variant === "candles";
+  const indicatorNeedle = indicatorQuery.trim().toLowerCase();
+  const visibleOverlays = (Object.keys(OVERLAY_LABEL) as Overlay[]).filter(
+    (overlay) =>
+      indicatorNeedle === "" ||
+      OVERLAY_LABEL[overlay].toLowerCase().includes(indicatorNeedle),
+  );
+  const visibleStudies = (Object.keys(STUDY_LABEL) as Study[]).filter(
+    (study) =>
+      (showVolume || study !== "volume") &&
+      (indicatorNeedle === "" ||
+        STUDY_LABEL[study].toLowerCase().includes(indicatorNeedle)),
+  );
+
+  const drawingEnabled = drawingKey !== null;
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullscreen]);
+
+  useEffect(() => {
+    if (!handles) return;
+    handles.chart.priceScale("right").applyOptions({
+      mode: logScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+    });
+  }, [handles, logScale]);
 
   /**
    * Capture the rendered chart plus the drawing overlay as a JPEG. The chart
@@ -1537,11 +1680,11 @@ export function PriceChart({
    * dark theme would export as black. The overlay canvas is a sibling of the
    * chart inside `.chart-stage` and uses the same CSS box.
    */
-  const captureSnapshot = useCallback(() => {
-    if (!onSnapshot || !handles || !stage.current) return;
+  const chartImage = useCallback((): string | null => {
+    if (!handles || !stage.current) return null;
     const stageElement = stage.current;
     const source = handles.chart.takeScreenshot();
-    if (source.width === 0 || source.height === 0) return;
+    if (source.width === 0 || source.height === 0) return null;
     const scale = Math.min(1, 1280 / source.width);
     const width = Math.max(1, Math.round(source.width * scale));
     const height = Math.max(1, Math.round(source.height * scale));
@@ -1549,7 +1692,7 @@ export function PriceChart({
     output.width = width;
     output.height = height;
     const context = output.getContext("2d");
-    if (!context) return;
+    if (!context) return null;
     const surface = getComputedStyle(stageElement)
       .getPropertyValue("--surface")
       .trim();
@@ -1562,11 +1705,27 @@ export function PriceChart({
     if (overlay && overlay.width > 0 && overlay.height > 0) {
       context.drawImage(overlay, 0, 0, width, height);
     }
-    onSnapshot(output.toDataURL("image/jpeg", 0.82));
-  }, [handles, onSnapshot]);
+    return output.toDataURL("image/jpeg", 0.82);
+  }, [handles]);
+
+  const captureSnapshot = useCallback(() => {
+    if (!onSnapshot) return;
+    const image = chartImage();
+    if (image) onSnapshot(image);
+  }, [chartImage, onSnapshot]);
+
+  const downloadSnapshot = useCallback(() => {
+    const image = chartImage();
+    if (!image) return;
+    const link = document.createElement("a");
+    const name = (drawingKey ?? "chart").replace(/[^a-z0-9_-]+/gi, "-");
+    link.href = image;
+    link.download = `${name}-${range.toLowerCase()}.jpg`;
+    link.click();
+  }, [chartImage, drawingKey, range]);
 
   return (
-    <div className="chart-shell">
+    <div className={`chart-shell ${fullscreen ? "chart-fullscreen" : ""}`}>
       <div className="chart-toolbar">
         <Segmented<ChartRange>
           label="Chart range"
@@ -1576,26 +1735,87 @@ export function PriceChart({
             (value) => ({ value, label: value === "ALL" ? "All" : value }),
           )}
         />
-        <div className="row">
-          {variant === "candles" && (
-            <>
-              <button
-                type="button"
-                className="toggle-chip"
-                aria-pressed={panel === "indicators"}
-                aria-expanded={panel === "indicators"}
-                onClick={() => setPanel(panel === "indicators" ? "none" : "indicators")}
-              >
-                Indicators · {overlays.length + studies.length}
-              </button>
+        <div className="row chart-toolbar-actions">
+          <label className="chart-style-picker" title="Chart style">
+            <span className="sr-only">Chart style</span>
+            <select
+              value={chartStyle}
+              onChange={(event) =>
+                setChartStyle(event.target.value as ChartStyle)
+              }
+            >
+              {(Object.keys(CHART_STYLE_LABEL) as ChartStyle[]).map((style) => (
+                <option key={style} value={style}>
+                  {CHART_STYLE_LABEL[style]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="toggle-chip"
+            aria-pressed={panel === "indicators"}
+            aria-expanded={panel === "indicators"}
+            onClick={() => setPanel(panel === "indicators" ? "none" : "indicators")}
+          >
+            Indicators · {overlays.length + studies.length}
+          </button>
+          {drawingEnabled && (
+            <button
+              type="button"
+              className="toggle-chip"
+              aria-pressed={drawOpen}
+              aria-expanded={drawOpen}
+              title="Drawing tools: lines, zones, Fib, measure, notes"
+              onClick={() => {
+                setDrawOpen((open) => !open);
+                setTool("cursor");
+              }}
+            >
+              ✎ Draw{drawCount > 0 ? ` · ${drawCount}` : ""}
+            </button>
+          )}
+          <button
+            type="button"
+            className="chart-icon-button"
+            aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen chart"}
+            title={fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen chart"}
+            aria-pressed={fullscreen}
+            onClick={() => setFullscreen((value) => !value)}
+          >
+            {fullscreen ? "⤡" : "⛶"}
+          </button>
+          <details className="chart-toolbar-more">
+            <summary>Options</summary>
+            <div className="chart-toolbar-more-body">
               <button
                 type="button"
                 className="toggle-chip"
                 aria-pressed={panel === "analysis"}
                 aria-expanded={panel === "analysis"}
-                onClick={() => setPanel(panel === "analysis" ? "none" : "analysis")}
+                onClick={() =>
+                  setPanel(panel === "analysis" ? "none" : "analysis")
+                }
               >
                 Auto analysis · {analysis.length}
+              </button>
+              <button
+                type="button"
+                className="toggle-chip"
+                aria-pressed={analysis.includes("patterns")}
+                title="Draw the latest detected chart pattern on the price axis"
+                onClick={() => toggle(setAnalysis, "patterns")}
+              >
+                Pattern outlines
+              </button>
+              <button
+                type="button"
+                className="toggle-chip"
+                aria-pressed={analysis.includes("smc")}
+                title="Order blocks, fair-value gaps, liquidity pools and premium/discount"
+                onClick={() => toggle(setAnalysis, "smc")}
+              >
+                Smart money
               </button>
               {markers.length > 0 && (
                 <button
@@ -1629,43 +1849,63 @@ export function PriceChart({
                   Snap
                 </button>
               )}
-            </>
-          )}
-          {drawingKey !== null && variant === "candles" && (
-            <button
-              type="button"
-              className="toggle-chip"
-              aria-pressed={drawOpen}
-              aria-expanded={drawOpen}
-              title="Drawing tools: lines, zones, Fib, measure, notes"
-              onClick={() => {
-                setDrawOpen((open) => !open);
-                setTool("cursor");
-              }}
-            >
-              ✎ Draw{drawCount > 0 ? ` · ${drawCount}` : ""}
-            </button>
-          )}
-          <button
-            type="button"
-            className="toggle-chip"
-            title="Reset zoom to the selected range (or double-click an axis)"
-            onClick={() => {
-              savedRange.current = null;
-              if (handles) applyRange(handles.chart, range);
-            }}
-          >
-            Reset zoom
-          </button>
+              <button
+                type="button"
+                className="toggle-chip"
+                title="Download this chart as a JPEG"
+                disabled={!handles}
+                onClick={downloadSnapshot}
+              >
+                Save image
+              </button>
+              <button
+                type="button"
+                className="toggle-chip"
+                aria-pressed={logScale}
+                title="Logarithmic price scale"
+                onClick={() => setLogScale((value) => !value)}
+              >
+                Log scale
+              </button>
+              <button
+                type="button"
+                className="toggle-chip"
+                aria-pressed={showLegend}
+                onClick={() => setShowLegend((value) => !value)}
+              >
+                Legend
+              </button>
+              <button
+                type="button"
+                className="toggle-chip"
+                title="Reset zoom to the selected range (or double-click an axis)"
+                onClick={() => {
+                  savedRange.current = null;
+                  if (handles) applyRange(handles.chart, range);
+                }}
+              >
+                Reset zoom
+              </button>
+            </div>
+          </details>
         </div>
       </div>
 
       {panel === "indicators" && (
         <div className="chart-panel">
+          <label className="chart-panel-search">
+            <span className="sr-only">Search indicators</span>
+            <input
+              type="search"
+              value={indicatorQuery}
+              placeholder="Search overlays and panes…"
+              onChange={(event) => setIndicatorQuery(event.target.value)}
+            />
+          </label>
           <div>
             <span className="chart-panel-title">Overlays</span>
             <div className="row">
-              {(Object.keys(OVERLAY_LABEL) as Overlay[]).map((overlay) => (
+              {visibleOverlays.map((overlay) => (
                 <button
                   key={overlay}
                   type="button"
@@ -1677,25 +1917,29 @@ export function PriceChart({
                   {OVERLAY_LABEL[overlay]}
                 </button>
               ))}
+              {visibleOverlays.length === 0 && (
+                <span className="muted tiny">No overlays match.</span>
+              )}
             </div>
           </div>
           {allowStudies && (
             <div>
               <span className="chart-panel-title">Panes</span>
               <div className="row">
-                {(Object.keys(STUDY_LABEL) as Study[])
-                  .filter((study) => showVolume || study !== "volume")
-                  .map((study) => (
-                    <button
-                      key={study}
-                      type="button"
-                      className="toggle-chip"
-                      aria-pressed={studies.includes(study)}
-                      onClick={() => toggle(setStudies, study)}
-                    >
-                      {STUDY_LABEL[study]}
-                    </button>
-                  ))}
+                {visibleStudies.map((study) => (
+                  <button
+                    key={study}
+                    type="button"
+                    className="toggle-chip"
+                    aria-pressed={studies.includes(study)}
+                    onClick={() => toggle(setStudies, study)}
+                  >
+                    {STUDY_LABEL[study]}
+                  </button>
+                ))}
+                {visibleStudies.length === 0 && (
+                  <span className="muted tiny">No panes match.</span>
+                )}
               </div>
             </div>
           )}
@@ -1825,12 +2069,12 @@ export function PriceChart({
         </div>
       )}
 
-      {shown && (
+      {showLegend && shown && (
         <div className="chart-legend">
           <span className="legend-item">
             <strong>{shown.date}</strong>
           </span>
-          {variant === "candles" ? (
+          {candleStyle ? (
             <>
               <span className="legend-item">
                 O <strong>{fmt(shown.open)}</strong>
@@ -1863,8 +2107,7 @@ export function PriceChart({
               Vol <strong>{fmt(shown.volume, 0)}</strong>
             </span>
           )}
-          {variant === "candles" &&
-            overlays
+          {overlays
               .filter(
                 (overlay) =>
                   overlay !== "bb" &&

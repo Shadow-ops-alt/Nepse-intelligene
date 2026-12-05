@@ -58,8 +58,9 @@ import { KeyLevelsPage } from "./pages/KeyLevelsPage";
 import { StocksProPage } from "./pages/StocksProPage";
 import { RrgPage } from "./pages/RrgPage";
 import { SectorRotationPage } from "./pages/SectorRotationPage";
-import { MobileHomePage } from "./pages/MobileHomePage";
-import { MobileNav } from "./components/MobileNav";
+import { DashboardPage } from "./pages/DashboardPage";
+import { SignalsPage } from "./pages/SignalsPage";
+import { MobileNav, type MobileNavExtra } from "./components/MobileNav";
 import { ExplorePage } from "./pages/ExplorePage";
 import { useAlerts } from "./alerts";
 import { isHiddenOnMobile } from "./searchIndex";
@@ -70,7 +71,7 @@ const MOBILE_SHELL =
   Boolean((window as { __nepseMobileShell?: boolean }).__nepseMobileShell);
 
 function defaultRoute(): string {
-  return MOBILE_SHELL ? "/mobile" : "/market";
+  return "/dashboard";
 }
 
 function useHashRoute(): string {
@@ -106,13 +107,12 @@ interface NavItem {
 
 const RESEARCH: NavItem[] = [
   {
-    path: "/mobile",
-    label: "Home",
+    path: "/dashboard",
+    label: "Dashboard",
     title: "Dashboard",
-    crumb: "A phone-first view of markets, signals, screens and key levels",
+    crumb: "Grouped home for markets, signals, screens, events and the data pack",
     icon: Icon.Logo,
     key: "",
-    mobileOnly: true,
   },
   {
     path: "/market",
@@ -176,6 +176,14 @@ const RESEARCH: NavItem[] = [
     title: "Stocks Pro",
     crumb: "Full signal board: sector leadership, company leaders, setups and levels across the liquid market",
     icon: Icon.Alert,
+    key: "",
+  },
+  {
+    path: "/signals",
+    label: "Signals",
+    title: "Signals",
+    crumb: "Rule-based setups with entry, stop and two targets on liquid names",
+    icon: Icon.ArrowUp,
     key: "",
   },
   {
@@ -517,9 +525,37 @@ export function App() {
     ],
   );
 
+  const mobileExtras = useMemo<MobileNavExtra[]>(() => {
+    const meta: Array<{ path: string; icon: keyof typeof Icon }> = [
+      { path: "/signals", icon: "ArrowUp" },
+      { path: "/rrg", icon: "Sigma" },
+      { path: "/sector-rotation", icon: "Companies" },
+      { path: "/events", icon: "Clock" },
+      { path: "/watchlist", icon: "Watchlist" },
+      { path: "/portfolio", icon: "Portfolio" },
+      { path: "/alerts", icon: "Alert" },
+      { path: "/data", icon: "Data" },
+      { path: "/settings", icon: "Settings" },
+    ];
+    return meta
+      .filter((item) => !MOBILE_SHELL || !isHiddenOnMobile(item.path))
+      .map((item) => {
+        const nav = ALL_NAV.find((candidate) => candidate.path === item.path);
+        if (!nav) return null;
+        const label =
+          item.path === "/alerts"
+            ? "Alerts"
+            : item.path === "/data"
+              ? "Data pack"
+              : nav.label;
+        return { path: nav.path, label, icon: item.icon };
+      })
+      .filter((item): item is MobileNavExtra => item !== null);
+  }, []);
+
   const marketNav =
     ALL_NAV.find((item) => item.path === "/market") ?? RESEARCH[0]!;
-  const pagePath = page === "signals" ? "/stocks-pro" : `/${page}`;
+  const pagePath = page === "mobile" ? "/dashboard" : `/${page}`;
   const current =
     page === "company"
       ? null
@@ -554,8 +590,14 @@ export function App() {
     content = <CompanyPage symbol={symbol} onOpenSymbol={openSymbol} />;
   } else if (page === "companies") {
     content = <CompaniesPage onOpenSymbol={openSymbol} />;
-  } else if (page === "mobile" && MOBILE_SHELL) {
-    content = <MobileHomePage onNavigate={navigate} />;
+  } else if (page === "mobile" || page === "dashboard") {
+    content = (
+      <DashboardPage
+        meta={meta}
+        alertsUnread={alerts.unread}
+        onNavigate={navigate}
+      />
+    );
   } else if (page === "learn") {
     content = <LearnPage initialTab={segments[1]} />;
   } else if (page === "signal-desk") {
@@ -569,8 +611,10 @@ export function App() {
     );
   } else if (page === "chart-patterns") {
     content = <ChartPatternScannerPage onOpenSymbol={openSymbol} />;
-  } else if (page === "stocks-pro" || page === "signals") {
+  } else if (page === "stocks-pro") {
     content = <StocksProPage onOpenSymbol={openSymbol} />;
+  } else if (page === "signals") {
+    content = <SignalsPage onOpenSymbol={openSymbol} />;
   } else if (page === "screens") {
     content = (
       <TechnicalScreensPage
@@ -757,10 +801,7 @@ export function App() {
         {meta?.edition === "free" && (
           <div className="edition-strip" role="note">
             <strong>Free Edition</strong>
-            <span>
-              End-of-day archive · analytics are derived mathematics · not
-              investment advice
-            </span>
+            <span>End-of-day archive · not investment advice</span>
           </div>
         )}
 
@@ -823,7 +864,7 @@ export function App() {
 
         <div className="content">
           {refresh?.running && (
-            <div className="banner" role="status" style={{ marginBottom: 16 }}>
+            <div className="banner banner-compact" role="status" style={{ marginBottom: 16 }}>
               <Icon.Download />
               <div className="banner-body">
                 <strong>Updating market data automatically.</strong>{" "}
@@ -840,7 +881,7 @@ export function App() {
             </div>
           )}
           {!refresh?.running && (refresh?.lastError || refreshError) && (
-            <div className="banner" role="alert" style={{ marginBottom: 16 }}>
+            <div className="banner banner-compact" role="alert" style={{ marginBottom: 16 }}>
               <Icon.Alert />
               <div className="banner-body">
                 <strong>Automatic update failed.</strong>{" "}
@@ -871,19 +912,14 @@ export function App() {
             refresh &&
             needsUpdate &&
             page !== "data" && (
-              <div className="banner" role="status" style={{ marginBottom: 16 }}>
+              <div className="banner banner-compact" role="status" style={{ marginBottom: 16 }}>
                 <Icon.Alert />
                 <div className="banner-body">
-                  <strong>The local archive is {describeAge(ageDays)}.</strong>{" "}
+                  <strong>Archive {describeAge(ageDays)}.</strong>{" "}
                   {refresh.enabled
-                    ? `Automatic updates are on; the next check is at ${
-                        refresh.nextCheckAt
-                          ? formatTimestamp(refresh.nextCheckAt)
-                          : "soon"
-                      }.`
-                    : meta?.edition === "free"
-                      ? "Automatic updates are off. Open the Data page to refresh."
-                      : "Automatic updates run in the Free Edition. Open the Data page for manual options."}
+                    ? "Automatic updates are on."
+                    : "Automatic updates are off."}{" "}
+                  Prices may be stale.
                 </div>
                 {refresh.enabled && (
                   <button
@@ -907,13 +943,12 @@ export function App() {
         </div>
       </main>
 
-      {MOBILE_SHELL && (
-        <MobileNav
-          route={route}
-          onNavigate={navigate}
-          onMenu={() => setDrawerOpen(true)}
-        />
-      )}
+      <MobileNav
+        route={route}
+        extras={mobileExtras}
+        onNavigate={navigate}
+        onMenu={() => setDrawerOpen(true)}
+      />
 
       <footer className="statusbar" aria-label="Status">
         <span className="status-item">

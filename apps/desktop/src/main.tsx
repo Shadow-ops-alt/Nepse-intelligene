@@ -6,6 +6,7 @@ import { HostedApp } from "./hosted/auth";
 import { createHostedClient, setHostedClient } from "./hosted/client";
 import { loadHostedConfig } from "./hosted/config";
 import "./styles.css";
+import "./ux.css";
 
 // Apply the stored theme before the first paint; no flash of the wrong palette.
 applyThemeToDocument(readStoredTheme());
