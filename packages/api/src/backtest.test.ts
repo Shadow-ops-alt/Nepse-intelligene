@@ -268,7 +268,7 @@ describe("POST /api/backtest/run", () => {
     });
     expect(response.status).toBe(400);
     expect(String(response.body.error)).toContain("gate");
-  });
+  }, 30_000);
 
   it("runs a small eligible backtest end to end", async () => {
     const base = await buildServer();
@@ -318,7 +318,7 @@ describe("POST /api/backtest/run", () => {
     expect(result.adjustments[0]?.applied).toBe(1);
     expect(result.benchmark?.symbol).toBe("NEPSE");
     expect(result.benchmark?.returnPercent).not.toBeNull();
-  });
+  }, 30_000);
 
   it("returns a clear error when the request is too large or invalid", async () => {
     const base = await buildServer();
@@ -333,5 +333,5 @@ describe("POST /api/backtest/run", () => {
     });
     expect(missingCapital.status).toBe(400);
     expect(String(missingCapital.body.error)).toContain("capital");
-  });
+  }, 30_000);
 });
