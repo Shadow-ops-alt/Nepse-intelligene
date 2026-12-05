@@ -1,8 +1,9 @@
 # NEPSE Terminal 0.9.2
 
 Release date: 5 December 2026
-Starter data: sessions through **2026-12-04** — 476 companies, 538,357 candles,
-377 quotes and 333 fundamentals.
+Desktop starter archive: sessions through **2026-11-27**; the first automatic
+update imports **2026-12-04** (476 companies, 538,357 candles, 377 quotes).
+The mobile pack ships 2026-12-04 directly.
 
 ## Highlights
 
