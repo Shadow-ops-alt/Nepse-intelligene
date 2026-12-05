@@ -86,7 +86,7 @@ The mobile pack ships 2026-12-04 directly.
 - Real refresh run: 476 companies, 538,357 candles, latest session 2026-12-04,
   0 bulk failures, 0 quarantined candles, pre-refresh backup written.
 - Pack: 1,525 files, every SHA-256 verified, tamper detection passes.
-- Browser QA: 143/143 desktop and mobile checks pass.
+- Browser QA: 143/143 desktop and mobile checks pass; RRG Studio and Sector Rotation were additionally rendered and checked at 390px and desktop widths.
 
 ## Known limits
 
