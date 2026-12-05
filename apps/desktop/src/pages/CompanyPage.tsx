@@ -74,7 +74,7 @@ import {
 
 const COMPANY_OVERLAYS: Overlay[] = ["sma20", "sma50", "sma200"];
 const COMPANY_STUDIES: Study[] = ["volume", "rsi"];
-const COMPANY_ANALYSIS: Analysis[] = ["sr"];
+const COMPANY_ANALYSIS: Analysis[] = ["sr", "patterns"];
 
 interface WatchlistResponse {
   symbols: string[];

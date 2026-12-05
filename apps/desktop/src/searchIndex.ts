@@ -4,6 +4,18 @@
  * keywords and common synonyms — not just page labels.
  */
 
+/** Pages the Android shell hides and redirects to Market. */
+export const MOBILE_HIDDEN_PATHS = new Set([
+  "/backtest",
+  "/signal-desk",
+  "/setup-scanner",
+  "/chart-patterns",
+]);
+
+export function isHiddenOnMobile(path: string): boolean {
+  return MOBILE_HIDDEN_PATHS.has(path.split(/[?#]/)[0] ?? path);
+}
+
 export interface FeatureEntry {
   id: string;
   title: string;
@@ -60,11 +72,16 @@ export const FEATURES: FeatureEntry[] = [
   f("divergence", "RSI and MACD divergence", "Regular, hidden and exaggerated divergence, with setup geometry.", "/setup-scanner", "Signals & setups", ["divergence", "rsi divergence", "macd divergence", "bullish divergence", "bearish divergence", "hidden divergence", "exaggerated"]),
   f("breakout", "Breakout, breakdown and retest", "20-session breakouts and pullbacks to the breakout level.", "/setup-scanner", "Signals & setups", ["breakout", "breakdown", "retest", "20 session high", "20 session low"]),
   f("candle-volume", "Candlestick + volume", "Bullish or bearish candle at a level with above-average volume.", "/setup-scanner", "Signals & setups", ["candlestick", "candle", "volume", "engulfing", "pin bar", "hammer", "confirmation candle"]),
-  f("chart-patterns", "Chart patterns (W / M / H&S)", "Dedicated scanner for double top (M), double bottom (W), head and shoulders, triangles, wedges, flags and cups.", "/chart-patterns", "Signals & setups", ["chart pattern", "chart draw scanner", "w", "m", "double top", "double bottom", "head and shoulders", "h&s", "triangle", "wedge", "flag", "cup and handle", "rounding"]),
+  f("chart-patterns", "Chart patterns (W / M / H&S)", "Dedicated scanner for double top (M), double bottom (W), head and shoulders, triangles, wedges, flags and cups.", "/chart-patterns", "Signals & setups", ["chart pattern", "chart draw scanner", "recent pattern", "pattern search", "company pattern", "w", "m", "double top", "double bottom", "head and shoulders", "h&s", "triangle", "wedge", "flag", "cup and handle", "rounding"]),
   f("confluence", "Confluence trading", "Multiple systems agreeing on the same side, ranked by confidence.", "/signal-desk", "Signals & setups", ["confluence", "agreement", "multiple signals", "rank"]),
   f("mct", "MCT — Market Cycle Tracker", "Auto Wyckoff phase or a manually pinned market-cycle phase.", "/settings", "Signals & setups", ["mct", "market cycle", "cycle tracker", "phase"]),
   f("setup-alerts", "Setup notifications", "Desktop alerts for new setups on the watchlist and portfolio.", "/alerts", "Signals & setups", ["setup alert", "notification", "push", "desktop alert", "auto alert"]) ,
   f("signal-settings", "Signal auto/manual settings", "Per-system Auto / Manual / Off, confidence and reward:risk gates.", "/settings", "Signals & setups", ["signal settings", "auto", "manual", "off", "minimum confidence", "reward risk"]),
+  f("stocks-pro", "Stocks Pro", "The full signal board with sector leadership, company leaders, setups, scenarios and ATR references.", "/stocks-pro", "Signals & setups", ["stocks pro", "signal board", "market leaders", "sector leaders", "leading companies", "positive signals", "risk signals", "mixed signals", "setup card", "entry", "stop", "target"]),
+  f("screens", "Technical screens", "Fifteen daily screens: golden cross, RSI, MACD, Ichimoku, stochastic, breakout, consensus and candle patterns.", "/screens", "Signals & setups", ["technical screens", "screens", "golden cross", "death cross", "rsi oversold", "rsi overbought", "macd bullish", "stochastic", "ichimoku", "oversold bounce", "momentum breakout", "pullback", "consensus", "bullish candle"]),
+  f("key-levels", "Key level breakout", "Resistance breakouts and support breakdowns from prior-session pivot levels, with volume surge.", "/key-levels", "Signals & setups", ["key level", "breakout", "breakdown", "resistance", "support", "pivot", "r1", "r2", "r3", "s1", "s2", "s3", "volume surge"]),
+  f("rrg", "RRG Studio", "Relative rotation graph for sectors and stocks against NEPSE, with trails, quadrants and rotation summaries.", "/rrg", "Research", ["rrg", "relative rotation graph", "rotation", "leading", "weakening", "lagging", "improving", "rs ratio", "rs momentum", "quadrant"]),
+  f("sector-rotation", "Sector rotation", "Sector strength rankings, relative strength, momentum and rotation direction.", "/sector-rotation", "Research", ["sector rotation", "rotation", "sector strength", "sector leaders", "relative strength", "momentum", "leading sectors"]),
   f("python-export", "Python research export", "Download a setup as a Python research script. It places no orders.", "/setup-scanner", "Signals & setups", ["python", "algo", "algorithmic trading", "export", "script"]),
   f("trade-calculator", "Trade calculator", "Position size, risk per share, reward per share and R:R.", "/setup-scanner", "Personal", ["trade calculator", "risk per share", "reward per share", "position size", "rr"]),
 

@@ -46,7 +46,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { execFileSync } from "node:child_process";
@@ -286,6 +286,8 @@ async function main(): Promise<void> {
     ["/api/summary", "api/summary.json"],
     ["/api/indices", "api/indices.json"],
     ["/api/screener", "api/screener.json"],
+    ["/api/stocks-pro", "api/stocks-pro.json"],
+    ["/api/setups/scan?limit=300&minConfidence=0&minRiskReward=0&maxSetups=500&perSymbol=4", "api/setups-scan.json"],
     ["/api/signals?lookback=5", "api/signals.json"],
     ["/api/data-quality", "api/data-quality.json"],
     ["/api/fundamentals/latest", "api/fundamentals-latest.json"],
@@ -671,6 +673,20 @@ async function main(): Promise<void> {
     console.log(
       `[pack] zip ${(zipBytes / 1024 / 1024).toFixed(1)} MB ` +
         `sha256=${sha256(readFileSync(options.zip))}`,
+    );
+    // The Android updater resolves a manifest beside the zip. Keep the pack
+    // metadata and add the download URL so the release can upload both files.
+    const releaseManifest = {
+      ...manifest,
+      url: basename(options.zip),
+    };
+    const releaseManifestPath = options.zip.replace(/\.zip$/i, ".json");
+    writeText(
+      releaseManifestPath,
+      JSON.stringify(releaseManifest, null, 2) + "\n",
+    );
+    console.log(
+      `[pack] release manifest ${releaseManifestPath} (url ${basename(options.zip)})`,
     );
   }
 

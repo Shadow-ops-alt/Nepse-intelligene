@@ -1,3 +1,5 @@
+import type { ScreenerRow as AnalyticsScreenerRow } from "@stock/analytics";
+
 export type DataClassification =
   | "VERIFIED"
   | "UNVERIFIED"
@@ -283,86 +285,10 @@ export interface PortfolioResponse {
   dataState: DataStateSummary;
 }
 
-export interface ScreenerRow {
-  symbol: string;
-  from: string | null;
-  to: string | null;
-  observations: number;
-  lastClose: number | null;
-  sma20: number | null;
-  sma50: number | null;
-  sma200: number | null;
-  ema20: number | null;
-  rsi14: number | null;
-  high52w: number | null;
-  low52w: number | null;
-  returnPercent: number | null;
-  averageVolume20: number | null;
-  volumeRatio: number | null;
-  distanceFromHigh52w: number | null;
-  aboveSma20: boolean | null;
-  aboveSma50: boolean | null;
-  aboveSma200: boolean | null;
-  trend: "up" | "down" | "sideways" | null;
-  rsiZone: "oversold" | "neutral" | "overbought" | null;
-  return1M: number | null;
-  return3M: number | null;
-  return1Y: number | null;
-  volatility3M: number | null;
-  atrPercent: number | null;
-  macdHistogram: number | null;
-  macdState: "bullish" | "bearish" | null;
-  maxDrawdown1Y: number | null;
-  position52w: number | null;
-  cross: { type: "golden" | "death"; sessionsAgo: number } | null;
-  patterns: Array<{
-    id: string;
-    name: string;
-    bias: "bullish" | "bearish" | "neutral";
-  }>;
-  signalScore: number | null;
-  signalRating:
-    | "strong-bullish"
-    | "bullish"
-    | "neutral"
-    | "bearish"
-    | "strong-bearish"
-    | null;
+export type ScreenerRow = AnalyticsScreenerRow & {
+  /** Attached per request by the API, never stored in the screener row. */
   provenance: Provenance;
-  /** Calendar 7 / 14-day returns (percent); base = last close on/before the cutoff. */
-  return1W?: number | null;
-  return2W?: number | null;
-  lastVolume?: number | null;
-  /** Mean volume of the 20 sessions BEFORE the last one (averageVolume20 includes it). */
-  avgVolume20?: number | null;
-  volume3d?: number | null;
-  volume3dRatio?: number | null;
-  volume5d?: number | null;
-  turnover5d?: number | null;
-  priceChange3d?: number | null;
-  upDays3?: number;
-  volumeBreakout?: boolean;
-  /** Mean absolute daily move of the last 20 sessions, percent. */
-  avgAbsMove20?: number | null;
-  supertrendDir?: 1 | -1 | null;
-  vwap20?: number | null;
-  aboveVwap20?: boolean | null;
-  heikinDirection?: "bullish" | "bearish" | "neutral";
-  heikinStreak?: number;
-  adx14?: number | null;
-  /** RSI 14 of the previous session. */
-  rsiPrev?: number | null;
-  /** Signal events of the last 5 sessions of this series, oldest first. */
-  events?: Array<{
-    id: string;
-    index: number;
-    timestamp: string;
-    type: string;
-    direction: "bullish" | "bearish" | "neutral";
-    label: string;
-    detail: string;
-  }>;
-}
+};
 
 export interface ScreenerResponse {
   providerId: string;
@@ -624,7 +550,7 @@ export interface SetupScanResponse {
   generatedAt: string;
   durationMs: number;
   scanned: number;
-  setups: Array<TradeSetup & { asOf: string }>;
+  setups: Array<TradeSetup & { asOf: string; sessionsAgo: number }>;
 }
 
 export interface CandlesResponse {
@@ -1103,4 +1029,84 @@ export interface BacktestResult {
 
 export interface BacktestRunResponse {
   result: BacktestResult;
+}
+
+export type StocksProGroup = "positive" | "mixed" | "risk";
+
+export interface StocksProScenario {
+  label: string;
+  price: number;
+  diffPercent: number | null;
+  tone: "up" | "down" | "flat";
+}
+
+export interface StocksProSetup {
+  system: string;
+  label: string;
+  side: "buy" | "sell";
+  status: string;
+  entry: number;
+  stop: number;
+  target1: number;
+  target2: number;
+  riskReward: number | null;
+  riskPerShare: number;
+  rewardPerShare: number;
+  confidence: "High" | "Medium" | "Low" | "—";
+  horizon: string;
+  indicativeLow: number | null;
+  indicativeHigh: number | null;
+  reasons: string[];
+}
+
+export interface StocksProCard {
+  symbol: string;
+  name: string;
+  sector: string;
+  instrumentType: string;
+  price: number | null;
+  changePercent: number | null;
+  high: number | null;
+  low: number | null;
+  previousClose: number | null;
+  volume: number | null;
+  volumeRatio: number | null;
+  score: number;
+  group: StocksProGroup;
+  bias: "bullish" | "bearish" | "neutral";
+  grade: "A" | "B" | "C" | "D";
+  trend: "up" | "down" | "sideways" | null;
+  rsi14: number | null;
+  atrPercent: number | null;
+  setup: StocksProSetup | null;
+  scenarios: StocksProScenario[];
+  tags: string[];
+}
+
+export interface StocksProSector {
+  name: string;
+  count: number;
+  avgChange: number | null;
+  avgScore: number | null;
+  avgVolumeRatio: number | null;
+  leaders: Array<{
+    symbol: string;
+    score: number;
+    changePercent: number | null;
+  }>;
+}
+
+export interface StocksProResponse {
+  providerId: string;
+  generatedAt: string;
+  latestSession: string | null;
+  scanned: number;
+  total: number;
+  counts: Record<StocksProGroup | "all", number>;
+  intelligence: {
+    leading: { sector: string; avgChange: number; count: number } | null;
+    weakening: { sector: string; avgChange: number; count: number } | null;
+  };
+  sectors: StocksProSector[];
+  cards: StocksProCard[];
 }

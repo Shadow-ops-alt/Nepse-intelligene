@@ -1,5 +1,9 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useApi, type ApiState } from "../hooks";
+
+const MOBILE_SHELL =
+  typeof window !== "undefined" &&
+  Boolean((window as { __nepseMobileShell?: boolean }).__nepseMobileShell);
 import { formatNumber } from "../api";
 import type {
   CompaniesResponse,
@@ -198,11 +202,22 @@ function eventsProblem(state: EventsState, label: string): ReactNode | null {
             company-events.csv has not been written to the data folder yet.
           </>
         )}{" "}
-        Use <strong>Fetch company profiles</strong> on the{" "}
-        <strong>Data</strong> page to load per-company dividend, AGM,
-        right-share, announcement and company-news history from the public
-        company pages (ShareSansar). Nothing is shown until that
-        details pass runs.
+        {MOBILE_SHELL ? (
+          <>
+            Company events are not included in the offline data pack. They load
+            in the desktop app after the company-details pass; this phone build
+            carries no event rows.
+          </>
+        ) : (
+          <>
+            The first automatic update fetches it when the file is missing. If
+            it is still missing, use <strong>Fetch company profiles</strong> on
+            the <strong>Data</strong> page to load per-company dividend, AGM,
+            right-share, announcement and company-news history from the public
+            company pages (ShareSansar). Nothing is shown until that details
+            pass succeeds.
+          </>
+        )}
       </>
     );
   }

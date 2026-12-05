@@ -1,0 +1,720 @@
+/* RRG Studio and Sector Rotation — self-contained styles.
+   All selectors are prefixed so the page can be imported without touching the
+   global stylesheet. Theme colours come from the terminal's CSS variables. */
+
+.rrg-page {
+  --rrg-leading: var(--up);
+  --rrg-weakening: var(--warn);
+  --rrg-lagging: var(--down);
+  --rrg-improving: var(--info);
+}
+
+/* --------------------------------------------------------------- controls */
+
+.rrg-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 12px;
+  margin: 12px 0 10px;
+}
+
+.rrg-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 108px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+
+.rrg-controls label > span {
+  white-space: nowrap;
+}
+
+.rrg-controls select,
+.rrg-controls input[type="search"] {
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+
+.rrg-controls input[type="search"] {
+  min-width: 150px;
+}
+
+.rrg-controls label.rrg-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-bottom: 8px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rrg-controls label.rrg-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+
+/* ------------------------------------------------------------ quadrant pills */
+
+.rrg-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin: 4px 0 12px;
+}
+
+.rrg-pill {
+  --pill: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--pill) 38%, var(--border));
+  background: color-mix(in srgb, var(--pill) 8%, var(--surface));
+  color: color-mix(in srgb, var(--pill) 78%, var(--text));
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rrg-pill-leading {
+  --pill: var(--rrg-leading);
+}
+.rrg-pill-weakening {
+  --pill: var(--rrg-weakening);
+}
+.rrg-pill-lagging {
+  --pill: var(--rrg-lagging);
+}
+.rrg-pill-improving {
+  --pill: var(--rrg-improving);
+}
+
+.rrg-pill.is-active {
+  background: color-mix(in srgb, var(--pill) 20%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--pill);
+}
+
+.rrg-pill-count {
+  min-width: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pill) 18%, var(--surface));
+  color: color-mix(in srgb, var(--pill) 85%, var(--text));
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.rrg-clear-pill {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+/* ------------------------------------------------------------------ legend */
+
+.rrg-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  margin: 8px 0 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.rrg-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.rrg-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.rrg-legend-line {
+  width: 20px;
+  height: 3px;
+  border-radius: 2px;
+  display: inline-block;
+  background: linear-gradient(90deg, transparent, var(--text-subtle));
+}
+
+.rrg-legend-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 14px;
+  color: var(--text-subtle);
+  font-size: 14px;
+}
+
+/* ------------------------------------------------------------------- chart */
+
+.rrg-chart-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 980px;
+  margin: 4px auto 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.rrg-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 640 / 520;
+  touch-action: manipulation;
+}
+
+.rrg-chart .rrg-quad-improving {
+  fill: color-mix(in srgb, var(--rrg-improving) 8%, transparent);
+}
+.rrg-chart .rrg-quad-leading {
+  fill: color-mix(in srgb, var(--rrg-leading) 8%, transparent);
+}
+.rrg-chart .rrg-quad-lagging {
+  fill: color-mix(in srgb, var(--rrg-lagging) 8%, transparent);
+}
+.rrg-chart .rrg-quad-weakening {
+  fill: color-mix(in srgb, var(--rrg-weakening) 8%, transparent);
+}
+
+.rrg-gridline {
+  stroke: var(--border);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+
+.rrg-crosshair {
+  stroke: var(--text-subtle);
+  stroke-width: 1.1;
+  stroke-dasharray: 5 4;
+  opacity: 0.8;
+}
+
+.rrg-axis-tick {
+  fill: var(--text-subtle);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.rrg-axis-title {
+  fill: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.rrg-quad-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+}
+
+.rrg-quad-label-improving {
+  fill: var(--rrg-improving);
+}
+.rrg-quad-label-leading {
+  fill: var(--rrg-leading);
+}
+.rrg-quad-label-lagging {
+  fill: var(--rrg-lagging);
+}
+.rrg-quad-label-weakening {
+  fill: var(--rrg-weakening);
+}
+
+.rrg-point-group {
+  cursor: pointer;
+  outline: none;
+}
+
+.rrg-point-group:focus-visible .rrg-point {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+
+.rrg-point-hit {
+  fill: transparent;
+}
+
+.rrg-trail {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rrg-trail-dot {
+  pointer-events: none;
+}
+
+.rrg-heading {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.rrg-point {
+  transition: r 120ms ease;
+}
+
+.rrg-point-ring {
+  pointer-events: none;
+}
+
+.rrg-point-label {
+  fill: var(--text);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.rrg-point-label.is-selected {
+  fill: var(--accent);
+  font-weight: 800;
+}
+
+.rrg-footnote {
+  margin: 8px 0 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* --------------------------------------------------------------- detail card */
+
+.rrg-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 10px 14px;
+  margin: 6px 0 12px;
+}
+
+.rrg-detail-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rrg-detail-label {
+  color: var(--text-subtle);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+}
+
+.rrg-detail-grid strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.rrg-detail-trail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.rrg-trail-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.rrg-trail-chip {
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+/* -------------------------------------------------------------------- table */
+
+.rrg-table-scroll {
+  max-height: 540px;
+  overflow: auto;
+}
+
+.rrg-table {
+  min-width: 680px;
+}
+
+.rrg-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+.rrg-table td {
+  vertical-align: top;
+}
+
+.rrg-row-name {
+  display: block;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.rrg-move {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.rrg-trend {
+  font-size: 16px;
+  line-height: 1.2;
+  color: var(--text-muted);
+}
+
+.rrg-row-selected {
+  background: var(--accent-soft);
+}
+
+/* ------------------------------------------------------------------- guide */
+
+.rrg-guide {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.rrg-guide > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.rrg-guide p {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* --------------------------------------------------------- sector rotation */
+
+.sector-rot-page {
+  --rrg-leading: var(--up);
+  --rrg-weakening: var(--warn);
+  --rrg-lagging: var(--down);
+  --rrg-improving: var(--info);
+}
+
+.sector-rot-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.sector-rot-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 6px;
+}
+
+.sector-rot-bar-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.sector-rot-bar-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.sector-rot-bar-track {
+  position: relative;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.sector-rot-bar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  border-radius: 4px;
+}
+
+.sector-rot-bar-value {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.sector-rot-bar-row.is-negative .sector-rot-bar-fill {
+  left: auto;
+  right: 50%;
+}
+
+.sector-rot-leaders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.sector-rot-leader-card {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.sector-rot-leader-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.sector-rot-leader-card h3 {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sector-rot-leader-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sector-rot-leader-card li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.sector-rot-leader-card li span:last-child {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.sector-rot-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.sector-rot-table {
+  min-width: 760px;
+}
+
+.sector-rot-table td {
+  vertical-align: top;
+}
+
+.sector-rot-summary-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 4px 0 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.sector-rot-summary-line strong {
+  color: var(--text);
+}
+
+/* ------------------------------------------------------------------ mobile */
+
+@media (max-width: 900px) {
+  .sector-rot-grid {
+    grid-template-columns: 1fr;
+  }
+  .rrg-guide {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .rrg-controls {
+    gap: 8px;
+  }
+  .rrg-controls label {
+    flex: 1 1 128px;
+    min-width: 0;
+  }
+  .rrg-controls label.rrg-check {
+    flex: 0 0 auto;
+    padding-bottom: 6px;
+  }
+  .rrg-controls input[type="search"] {
+    min-width: 0;
+    width: 100%;
+  }
+  .rrg-chart {
+    aspect-ratio: 640 / 560;
+  }
+  .rrg-point-label {
+    font-size: 8.5px;
+    stroke-width: 2.5px;
+  }
+  .rrg-quad-label {
+    font-size: 9.5px;
+  }
+  .rrg-axis-tick {
+    font-size: 9px;
+  }
+  .rrg-axis-title {
+    font-size: 10px;
+  }
+  .rrg-legend {
+    gap: 6px 10px;
+    font-size: 10.5px;
+  }
+  .rrg-pill {
+    font-size: 11px;
+    padding: 3px 7px;
+  }
+  .rrg-table {
+    min-width: 640px;
+  }
+  .sector-rot-table {
+    min-width: 700px;
+  }
+  .sector-rot-bar-row {
+    grid-template-columns: 76px minmax(0, 1fr) 46px;
+  }
+}
+
+@media (max-width: 430px) {
+  .rrg-controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: end;
+  }
+  .rrg-controls label {
+    min-width: 0;
+  }
+  .rrg-controls label.rrg-check {
+    align-self: center;
+    padding-bottom: 0;
+  }
+  .rrg-chart-wrap {
+    margin-left: -4px;
+    margin-right: -4px;
+  }
+  .rrg-chart {
+    aspect-ratio: 390 / 390;
+  }
+  .rrg-point-label {
+    font-size: 8px;
+    stroke-width: 2px;
+  }
+  .rrg-quad-label {
+    font-size: 8.5px;
+    letter-spacing: 0.03em;
+  }
+  .rrg-axis-tick {
+    font-size: 8.5px;
+  }
+  .rrg-detail-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rrg-guide {
+    grid-template-columns: 1fr;
+  }
+  .rrg-pills {
+    gap: 5px;
+  }
+  .rrg-pill {
+    font-size: 10.5px;
+    gap: 4px;
+    padding: 3px 6px;
+  }
+  .rrg-pill-count {
+    min-width: 17px;
+    font-size: 10px;
+    line-height: 16px;
+  }
+  .sector-rot-leaders {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 700px) {
+  .rrg-page .segmented {
+    flex-wrap: wrap;
+  }
+}

@@ -54,13 +54,6 @@ export function refreshPhaseLabel(phase: string | null | undefined): string {
   return REFRESH_PHASE_LABELS[phase] ?? phase;
 }
 
-export function formatCheckTime(value: string | null | undefined): string {
-  if (!value) return "soon";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "soon";
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
 export function readFlag(key: string, fallback: boolean): boolean {
   try {
     const stored = window.localStorage.getItem(key);

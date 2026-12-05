@@ -96,15 +96,18 @@ Configuration (defaults shown):
 NEPSE_AUTO_REFRESH=1                          # 0 disables background checks
 NEPSE_AUTO_REFRESH_INTERVAL_MINUTES=360       # minimum 15
 NEPSE_AUTO_REFRESH_INITIAL_DELAY_MS=8000      # delay before the first check
-NEPSE_AUTO_DETAILS=0                          # 1 adds the slow profile pass
+# NEPSE_AUTO_DETAILS unset = first check only while events are missing;
+# 1 = every check; 0 = never
 ```
 
 The local API exposes the updater at `GET /api/refresh/status` and
 `POST /api/refresh/run` (returns `202` and runs in the background). The Data
 page uses these endpoints to show progress, the last result, the next check
-time and a **Check now** button. **Fetch company profiles** starts a one-off
-run with the slower details pass, so a client can load company profiles,
-fundamentals and company events without setting an environment variable.
+time and a **Check now** button. The slower details pass runs automatically on
+the first check while `company-events.csv` is missing, so a new install fills
+the Events and Company pages without the client doing anything. **Fetch company
+profiles** forces a fresh one-off run with that pass, without setting an
+environment variable.
 
 Manual CSV import remains available in the Data page as an offline fallback.
 

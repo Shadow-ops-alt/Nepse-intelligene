@@ -180,10 +180,18 @@ show unavailable rather than invented values.
 
 ### 6. Update, caching, and failure behaviour
 
-- The packaged app runs `personal:update`, `personal:details` and
-  `personal:bulk` automatically on launch and after the 15:10 NPT close, with
-  post-close retries until the session appears. The commands remain available
-  for developers and for offline operation.
+- The packaged app runs `personal:update` and `personal:bulk` automatically on
+  launch and after the 15:10 NPT close, with post-close retries until the
+  session appears. The slower `personal:details` pass runs automatically on the
+  first check while `company-events.csv` is missing (or header-only); after
+  that it is skipped unless the client uses **Fetch company profiles** or sets
+  `NEPSE_AUTO_DETAILS=1`. The commands remain available for developers and for
+  offline operation.
+- **The archive and bulk datasets are imported before the slow company-details
+  pass.** Prices, quotes, floorsheet, news and IPOs therefore become visible
+  even while profiles take 10–25 minutes or fail; profile/fundamental/event
+  files are imported by a second sync only after that pass succeeds. The single
+  pre-refresh backup is taken before the first import and kept.
 - The archive source is a public GitHub repository. The shipped app downloads
   the commit tarball over HTTPS (git is not required); the CLI can fall back to
   a shallow clone/fetch. Web pages use throttled GET/POST with cached responses.

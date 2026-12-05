@@ -10,6 +10,24 @@
   if (window.__nepseMobileShell) return;
   window.__nepseMobileShell = true;
 
+  // The React app reads this class and the flag above to render the
+  // phone-first dashboard and bottom navigation instead of the desktop shell.
+  try {
+    document.documentElement.classList.add("mobile-shell");
+  } catch (error) {
+    /* The class is cosmetic; the flag still works. */
+  }
+
+  // A cold start opens the phone dashboard, not the desktop Market page.
+  // replaceState avoids adding a history entry before React mounts.
+  if (!window.location.hash) {
+    try {
+      window.history.replaceState(null, "", "#/mobile");
+    } catch (error) {
+      window.location.hash = "#/mobile";
+    }
+  }
+
   // The bundled app does not need the PWA service worker, and an old cache
   // could outlive an APK update. Unregister any registration from a past run.
   try {
@@ -27,8 +45,7 @@
   var HIDDEN_NAV = {
     "Backtest": true,
     "Signal desk": true,
-    "Setup scanner": true,
-    "Chart patterns": true
+    "Setup scanner": true
   };
 
   function hideUnsupportedNav() {
@@ -62,10 +79,20 @@
     if (
       hash === "#/backtest" || hash.indexOf("#/backtest/") === 0 ||
       hash === "#/signal-desk" || hash.indexOf("#/signal-desk/") === 0 ||
-      hash === "#/setup-scanner" || hash.indexOf("#/setup-scanner/") === 0 ||
-      hash === "#/chart-patterns" || hash.indexOf("#/chart-patterns/") === 0
+      hash === "#/setup-scanner" || hash.indexOf("#/setup-scanner/") === 0
     ) {
-      window.location.hash = "#/market";
+      // Replace rather than push: otherwise Android Back re-enters the hidden
+      // route and is redirected again, trapping the user in a loop.
+      window.location.replace("#/market");
+    }
+  }
+
+  function clearDataPageNotice() {
+    var hash = window.location.hash || "";
+    if (hash === "#/data" || hash.indexOf("#/data?") === 0) return;
+    var existing = document.getElementById("nepse-mobile-pack-notice");
+    if (existing && existing.parentNode) {
+      existing.parentNode.removeChild(existing);
     }
   }
 
@@ -189,6 +216,7 @@
     hideUpdateBanners();
     redirectLiveRoute();
     syncSessionPill();
+    clearDataPageNotice();
     applyDataPage();
   }
 

@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import type { Company } from "../types";
 import { Icon } from "./icons";
-import { searchFeatures } from "../searchIndex";
+import { isHiddenOnMobile, searchFeatures } from "../searchIndex";
+
+const MOBILE_SHELL =
+  typeof window !== "undefined" &&
+  Boolean((window as { __nepseMobileShell?: boolean }).__nepseMobileShell);
 
 export interface PaletteCommand {
   id: string;
@@ -119,7 +123,12 @@ export function CommandPalette({
     const featureEntries: Entry[] =
       needle === ""
         ? []
-        : searchFeatures(query, 10).map((feature) => ({
+        : searchFeatures(query, 20)
+            .filter(
+              (feature) => !MOBILE_SHELL || !isHiddenOnMobile(feature.path),
+            )
+            .slice(0, 10)
+            .map((feature) => ({
             key: `feature:${feature.id}`,
             group: "Features",
             icon: Icon.Search,

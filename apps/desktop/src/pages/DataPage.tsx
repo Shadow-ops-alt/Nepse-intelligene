@@ -1,33 +1,32 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import {
   describeAge,
-  formatCheckTime,
   nptDate,
   refreshPhaseLabel,
   sessionAgeDays,
   UPDATE_COMMAND,
 } from "../lib";
-import { useApi, useRefreshStatus } from "../hooks";
+import { useApi, useNow, useRefreshStatus } from "../hooks";
 import type {
   Coverage,
+  DatasetAvailability,
   ImportHistory,
   ImportPreview,
   ImportResult,
   ImportStatus,
   Meta,
+  RefreshStatus,
+  RefreshSummary,
 } from "../types";
 import {
-  AsOf,
   Badge,
-  Card,
   DataStateBadge,
-  EmptyState,
+  formatTimestamp,
   Notice,
-  Spinner,
-  Stat,
   type BadgeTone,
 } from "../components/ui";
+import "../data-ui.css";
 
 const CAPABILITY_LABELS: Record<string, string> = {
   companyList: "Company master",
@@ -50,6 +49,46 @@ const CAPABILITY_LABELS: Record<string, string> = {
   mutualFundHoldings: "Mutual fund holdings",
 };
 
+/** Fields the API now exposes; kept local so this page typechecks alone. */
+type DataOutcome = "success" | "partial" | "failed";
+
+interface PhaseTiming {
+  phase: string;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+}
+
+interface DataRefreshSummary extends RefreshSummary {
+  outcome?: "success" | "partial";
+  durationMs?: number;
+  phases?: PhaseTiming[];
+  detailsIncluded?: boolean;
+  detailsSynced?: boolean;
+  warningMessages?: string[];
+}
+
+interface DataRefreshStatus extends RefreshStatus {
+  lastOutcome?: DataOutcome | null;
+  lastAttemptAt?: string | null;
+  lastFailureAt?: string | null;
+  firstImportAt?: string | null;
+  phaseStartedAt?: string | null;
+  lastProgressAt?: string | null;
+  phases?: PhaseTiming[];
+  elapsedMs?: number | null;
+  stalled?: boolean;
+  nextCheckKind?: "scheduled" | "retry" | "off";
+  retryDelayMinutes?: number | null;
+}
+
+const PHASE_STEPS = [
+  { label: "Archive", hint: "check the public archive" },
+  { label: "Market data", hint: "indices, floorsheet, news, IPOs" },
+  { label: "Price import", hint: "write prices and quotes" },
+  { label: "Profiles", hint: "company profiles and fundamentals" },
+] as const;
+
 function isoToday(): string {
   const now = new Date();
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
@@ -70,6 +109,603 @@ function statusTone(status: string): BadgeTone {
   return "info";
 }
 
+function classificationTone(
+  classification: string | null | undefined,
+): BadgeTone {
+  if (classification === "VERIFIED") return "good";
+  if (classification === "UNVERIFIED") return "warn";
+  if (classification === "DERIVED") return "info";
+  if (classification === "DEMO") return "bad";
+  return "neutral";
+}
+
+function classificationLabel(
+  classification: string | null | undefined,
+): string {
+  if (classification === "VERIFIED") return "verified";
+  if (classification === "UNVERIFIED") return "unofficial";
+  if (classification === "DERIVED") return "derived";
+  if (classification === "DEMO") return "demo";
+  return "missing";
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${count.toLocaleString()} ${count === 1 ? one : many}`;
+}
+
+function formatDuration(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
+  if (ms < 1_000) return "<1 s";
+  const seconds = Math.round(ms / 1_000);
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (minutes < 60) {
+    return rest > 0 ? `${minutes} min ${rest} s` : `${minutes} min`;
+  }
+  const hours = Math.floor(minutes / 60);
+  return `${hours} h ${minutes % 60} min`;
+}
+
+function formatRelative(
+  value: string | null | undefined,
+  nowMs: number,
+): string {
+  if (!value) return "not yet";
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return value;
+  const diff = ms - nowMs;
+  const abs = Math.abs(diff);
+  if (abs < 45_000) return diff < 0 ? "just now" : "in a moment";
+  const minutes = Math.round(abs / 60_000);
+  if (minutes < 60) {
+    return diff < 0 ? `${minutes} min ago` : `in ${minutes} min`;
+  }
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return diff < 0 ? `${hours} h ago` : `in ${hours} h`;
+  const days = Math.round(hours / 24);
+  return diff < 0 ? `${days} d ago` : `in ${days} d`;
+}
+
+function stepOfPhase(
+  phase: string,
+  entries: PhaseTiming[],
+  index: number,
+): number {
+  if (phase === "checking" || phase === "archive") return 0;
+  if (phase === "bulk") return 1;
+  if (phase === "details") return 3;
+  if (phase === "sync") {
+    const detailsAt = entries.findIndex((entry) => entry.phase === "details");
+    return detailsAt >= 0 && index > detailsAt ? 3 : 2;
+  }
+  return 0;
+}
+
+function groupPhases(entries: PhaseTiming[]): PhaseTiming[][] {
+  const groups: PhaseTiming[][] = [[], [], [], []];
+  entries.forEach((entry, index) => {
+    groups[stepOfPhase(entry.phase, entries, index)]!.push(entry);
+  });
+  return groups;
+}
+
+function currentStep(entries: PhaseTiming[], phase: string): number {
+  if (entries.length === 0) {
+    if (phase === "bulk") return 1;
+    if (phase === "sync") return 2;
+    if (phase === "details") return 3;
+    return 0;
+  }
+  const index = entries.length - 1;
+  return stepOfPhase(entries[index]!.phase, entries, index);
+}
+
+type StepState = "done" | "active" | "failed" | "pending" | "skipped";
+
+function stepState(
+  index: number,
+  refresh: DataRefreshStatus,
+  entries: PhaseTiming[],
+): StepState {
+  const active = currentStep(entries, refresh.phase);
+  const summary = refresh.lastResult as DataRefreshSummary | null;
+  if (refresh.running) {
+    if (index < active) return "done";
+    if (index === active) return "active";
+    return "pending";
+  }
+  const group = groupPhases(entries)[index] ?? [];
+  if (refresh.lastOutcome === "failed" && index === active) return "failed";
+  if (
+    index === 3 &&
+    group.length > 0 &&
+    summary?.detailsIncluded &&
+    summary?.detailsSynced === false
+  ) {
+    return "failed";
+  }
+  if (group.some((entry) => entry.finishedAt)) return "done";
+  if (index === 3 && summary?.detailsIncluded === false) return "skipped";
+  if (
+    (refresh.lastOutcome === "success" || refresh.lastOutcome === "partial") &&
+    group.length === 0
+  ) {
+    return "skipped";
+  }
+  return "pending";
+}
+
+function stepMeta(
+  index: number,
+  state: StepState,
+  refresh: DataRefreshStatus,
+  entries: PhaseTiming[],
+  nowMs: number,
+): string {
+  const group = groupPhases(entries)[index] ?? [];
+  if (state === "active") {
+    const started = refresh.phaseStartedAt
+      ? Date.parse(refresh.phaseStartedAt)
+      : NaN;
+    return Number.isFinite(started)
+      ? `running · ${formatDuration(nowMs - started)}`
+      : "running";
+  }
+  if (state === "done") {
+    const duration = group.reduce(
+      (sum, entry) => sum + (entry.durationMs ?? 0),
+      0,
+    );
+    return duration > 0 ? `done · ${formatDuration(duration)}` : "done";
+  }
+  if (state === "failed") return "failed";
+  if (state === "skipped") return index === 3 ? "not requested" : "not run";
+  return "waiting";
+}
+
+function describeTriggerError(raw: string): string {
+  if (/409|already running|already active/i.test(raw)) {
+    return "Another import is already running. This page will update when it finishes.";
+  }
+  if (/403|free edition/i.test(raw)) {
+    return "Updates run in the Free Edition. This build cannot fetch the public archive.";
+  }
+  if (/disabled/i.test(raw)) {
+    return "Automatic updates are turned off. Turn them on before retrying.";
+  }
+  return raw.replace(/^\d{3}:\s*/, "");
+}
+
+function isMobileShell(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.classList.contains("mobile-shell")
+  );
+}
+
+function SkeletonRows({ rows = 4 }: { rows?: number }) {
+  return (
+    <div className="data-skeleton" aria-hidden="true">
+      {Array.from({ length: rows }, (_, index) => (
+        <span key={index} />
+      ))}
+    </div>
+  );
+}
+
+function Panel({
+  title,
+  subtitle,
+  action,
+  children,
+  className = "",
+}: {
+  title: string;
+  subtitle?: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={`data-panel ${className}`.trim()}>
+      <header className="data-panel-head">
+        <div>
+          <h2>{title}</h2>
+          {subtitle && <p>{subtitle}</p>}
+        </div>
+        {action}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function Fact({
+  label,
+  value,
+  title,
+}: {
+  label: string;
+  value: ReactNode;
+  title?: string;
+}) {
+  return (
+    <div title={title}>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
+function statusTitle(
+  refresh: DataRefreshStatus | null,
+  loading: boolean,
+): string {
+  if (!refresh) {
+    return loading ? "Reading update status" : "Update status unavailable";
+  }
+  if (!refresh.enabled) return "Automatic updates are off";
+  if (refresh.running) {
+    if (refresh.phase === "details") return "Refreshing company profiles";
+    if (refresh.phase === "sync") return "Importing market data";
+    return "Checking for updates";
+  }
+  if (refresh.lastError) return "Update failed";
+  if (refresh.lastOutcome === "partial") return "Up to date, with warnings";
+  if (refresh.lastSuccessAt) return "Up to date";
+  return "Waiting for the first check";
+}
+
+function statusToneName(
+  refresh: DataRefreshStatus | null,
+): "neutral" | "good" | "info" | "warn" | "bad" {
+  if (!refresh) return "neutral";
+  if (!refresh.enabled) return "neutral";
+  if (refresh.running) return "info";
+  if (refresh.lastError) return "bad";
+  if (refresh.lastOutcome === "partial") return "warn";
+  if (refresh.lastSuccessAt) return "good";
+  return "neutral";
+}
+
+function scheduleText(refresh: DataRefreshStatus): string {
+  if (refresh.scheduleMode === "market") {
+    return "on launch and after the NEPSE close";
+  }
+  const minutes = refresh.intervalMinutes;
+  return `on launch and every ${
+    minutes >= 60 ? `${Math.round(minutes / 60)} hours` : `${minutes} minutes`
+  }`;
+}
+
+function statusSubtitle(
+  refresh: DataRefreshStatus | null,
+  nowMs: number,
+): string {
+  if (!refresh) {
+    return "The local API did not answer. Stored data is still usable; retry the status check or start an update.";
+  }
+  if (!refresh.enabled) {
+    return "This build does not fetch the public archive. Use the offline CSV import below, or launch the Free Edition.";
+  }
+  if (refresh.running) {
+    return `${refreshPhaseLabel(refresh.phase)}…`;
+  }
+  if (refresh.lastError) {
+    const good = refresh.lastSuccessAt
+      ? `The last good import was ${formatRelative(refresh.lastSuccessAt, nowMs)}.`
+      : "No import has completed yet.";
+    return `${good} The app will retry automatically.`;
+  }
+  if (refresh.lastOutcome === "partial") {
+    const issues =
+      (refresh.lastResult?.bulkFailures ?? 0) +
+      (refresh.lastResult?.detailsFailures ?? 0);
+    if (issues > 0) {
+      return `Prices and market data were imported. ${plural(
+        issues,
+        "source issue was",
+        "source issues were",
+      )} recorded; see the last import below.`;
+    }
+    return "Prices and market data were imported, but part of the update used cached data or a slower pass did not finish. See the last import below.";
+  }
+  if (refresh.lastSuccessAt) {
+    return `Last check ${formatRelative(
+      refresh.lastSuccessAt,
+      nowMs,
+    )}. The app checks ${scheduleText(refresh)}.`;
+  }
+  return `The app checks the public archive ${scheduleText(
+    refresh,
+  )}, then imports new end-of-day sessions.`;
+}
+
+function DatasetHealthPanel({
+  coverage,
+  loading,
+}: {
+  coverage: Coverage | null;
+  loading: boolean;
+}) {
+  const datasets = coverage?.datasets ?? [];
+  const available = datasets.filter((dataset) => dataset.available).length;
+  const derived = datasets.filter(
+    (dataset) => dataset.classification === "DERIVED",
+  ).length;
+  const missing = datasets.filter(
+    (dataset) => dataset.classification === "MISSING",
+  ).length;
+  const sorted = [...datasets].sort(
+    (a, b) =>
+      Number(b.available) - Number(a.available) ||
+      a.capability.localeCompare(b.capability),
+  );
+
+  function sessionLabel(dataset: DatasetAvailability): string {
+    if (dataset.session === "eod") return "end-of-day";
+    if (dataset.session === "static") return "reference";
+    return "—";
+  }
+
+  function basis(dataset: DatasetAvailability): {
+    label: string;
+    tone: BadgeTone;
+  } {
+    if (dataset.classification === "DERIVED") {
+      return { label: "derived", tone: "info" };
+    }
+    if (dataset.classification === "MISSING") {
+      return { label: "missing", tone: "neutral" };
+    }
+    if (dataset.classification === "DEMO") {
+      return { label: "demo", tone: "bad" };
+    }
+    return { label: "source", tone: "good" };
+  }
+
+  return (
+    <Panel
+      title="Dataset health"
+      subtitle="What is stored in this database, separate from what the source could publish."
+      action={
+        datasets.length > 0 ? (
+          <Badge tone={missing > 0 ? "warn" : "good"}>
+            {available}/{datasets.length} stored
+          </Badge>
+        ) : undefined
+      }
+    >
+      {loading && !coverage ? (
+        <SkeletonRows rows={6} />
+      ) : !coverage ? (
+        <p className="data-empty">
+          Dataset coverage is unavailable. The rest of this page still works.
+        </p>
+      ) : datasets.length > 0 ? (
+        <>
+          <div className="data-dataset-summary">
+            <span>
+              <strong>{available}</strong> stored
+            </span>
+            <span>
+              <strong>{derived}</strong> derived
+            </span>
+            <span>
+              <strong>{missing}</strong> missing
+            </span>
+            <span>
+              <strong>{datasets.length - available}</strong> unavailable
+            </span>
+          </div>
+          <ul className="data-datasets">
+            {sorted.map((dataset) => {
+              const kind = basis(dataset);
+              return (
+                <li
+                  className={`data-dataset ${
+                    dataset.available ? "is-on" : ""
+                  }`}
+                  key={dataset.capability}
+                >
+                  <div className="data-dataset-name">
+                    <strong>
+                      {CAPABILITY_LABELS[dataset.capability] ??
+                        dataset.capability}
+                    </strong>
+                    <span>
+                      {dataset.note ??
+                        dataset.unavailableReason ??
+                        (dataset.implemented
+                          ? "Provider implements this dataset."
+                          : "Provider does not implement this dataset.")}
+                    </span>
+                  </div>
+                  <div className="data-dataset-meta">
+                    <span className="data-dataset-meta-label">Session</span>
+                    {sessionLabel(dataset)}
+                  </div>
+                  <div className="data-dataset-meta">
+                    <span className="data-dataset-meta-label">Basis</span>
+                    <Badge tone={kind.tone}>{kind.label}</Badge>
+                  </div>
+                  <div className="data-dataset-meta">
+                    <span className="data-dataset-meta-label">Stored</span>
+                    <Badge tone={dataset.available ? "good" : "neutral"}>
+                      {dataset.available ? "yes" : "no"}
+                    </Badge>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="data-fine">
+            Source = published by the public pages. Derived = computed from
+            stored end-of-day closes. Missing = not published by this source
+            and never filled with mock or inferred values.
+          </p>
+        </>
+      ) : (
+        <div className="chips">
+          {[...coverage.available, ...coverage.missing].map((capability) => {
+            const isAvailable = coverage.available.includes(capability);
+            return (
+              <span
+                key={capability}
+                className={`chip ${isAvailable ? "chip-on" : "chip-off"}`}
+                title={
+                  isAvailable
+                    ? "Implemented by this provider; check the dataset rows for stored data"
+                    : "Not implemented by this provider"
+                }
+              >
+                {CAPABILITY_LABELS[capability] ?? capability}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function SnapshotPanel({
+  meta,
+  summary,
+  title = "Local database",
+}: {
+  meta: Meta;
+  summary: DataRefreshSummary | null;
+  title?: string;
+}) {
+  const session = nptDate(meta.dataState.lastAsOf);
+  const ageDays = sessionAgeDays(meta.dataState.lastAsOf);
+  return (
+    <Panel
+      title={title}
+      subtitle={`${
+        meta.edition === "free" ? "Free Edition" : "Licensed edition"
+      } · end-of-day data`}
+      action={
+        <DataStateBadge
+          state={meta.dataState.state}
+          classification={meta.dataState.classification}
+        />
+      }
+    >
+      <div className="data-metrics">
+        <div>
+          <span>Companies</span>
+          <strong>{meta.store.companies.toLocaleString()}</strong>
+        </div>
+        <div>
+          <span>Candles</span>
+          <strong>{meta.store.candles.toLocaleString()}</strong>
+        </div>
+        <div>
+          <span>Quotes</span>
+          <strong>{meta.store.quotes.toLocaleString()}</strong>
+        </div>
+        <div>
+          <span>Latest session</span>
+          <strong>{session ?? "—"}</strong>
+        </div>
+      </div>
+      <p className="data-fine">
+        {ageDays === null
+          ? "No stored session date is available."
+          : `Stored session is ${describeAge(ageDays)}.`}{" "}
+        Quotes are end-of-day closes, not live prices.
+        {summary?.latestSession && summary.latestSession !== session
+          ? ` The last import reported session ${summary.latestSession}.`
+          : ""}
+      </p>
+    </Panel>
+  );
+}
+
+function SourcePanel({ meta }: { meta: Meta }) {
+  return (
+    <Panel
+      title="Source"
+      subtitle="Where this data comes from."
+      action={
+        <Badge tone={classificationTone(meta.dataState.classification)}>
+          {classificationLabel(meta.dataState.classification)}
+        </Badge>
+      }
+    >
+      {meta.provider ? (
+        <dl className="data-facts">
+          <Fact label="Provider" value={meta.provider.name} />
+          <Fact label="Reliability" value={meta.provider.reliability} />
+          <Fact
+            label="Production ready"
+            value={
+              <Badge tone={meta.provider.productionReady ? "good" : "warn"}>
+                {meta.provider.productionReady ? "yes" : "no"}
+              </Badge>
+            }
+          />
+          <Fact
+            label="Mode"
+            value={meta.edition === "free" ? "Free Edition" : "Licensed"}
+          />
+        </dl>
+      ) : (
+        <p className="data-empty">
+          {meta.providerError ?? "No provider is configured."}
+        </p>
+      )}
+      <p className="data-fine">
+        The archive is unofficial: figures are scraped from public NEPSE and
+        ShareSansar pages and imported as unverified. Verify against NEPSE
+        before trading.
+      </p>
+    </Panel>
+  );
+}
+
+function LimitsPanel() {
+  return (
+    <Panel
+      title="Known limits"
+      subtitle="What this data cannot support, stated plainly."
+    >
+      <ul className="data-limits">
+        <li>
+          No audited fundamentals history; key ratios are the latest values the
+          public pages display.
+        </li>
+        <li>
+          No historical floorsheet or broker-flow archive; only the latest
+          public trading day is stored.
+        </li>
+        <li>
+          No historical intraday archive; session-only candles can be built
+          from live snapshots while the app is open.
+        </li>
+        <li>
+          No mutual-fund portfolio holdings; only the published NAV series.
+        </li>
+        <li>
+          No corporate-action adjustment; long-window indicators are flagged.
+        </li>
+        <li>
+          No delisted-securities history, so backtests are
+          survivorship-biased.
+        </li>
+        <li>Free sources can change or disappear without notice.</li>
+        <li>
+          Redistribution rights for the public web sources are not granted; do
+          not publish a database containing this data.
+        </li>
+      </ul>
+    </Panel>
+  );
+}
+
 export function DataPage({
   meta,
   onDataChanged,
@@ -77,11 +713,21 @@ export function DataPage({
   meta: Meta | null;
   onDataChanged?: () => void;
 }) {
+  const [mobileShell] = useState(isMobileShell);
   const coverageState = useApi<Coverage>("/api/coverage");
-  const importState = useApi<ImportStatus>("/api/import/status");
-  const historyState = useApi<ImportHistory>("/api/import/history");
-  const refreshState = useRefreshStatus();
-  const refresh = refreshState.data;
+  // The phone shell does not import CSVs or keep a desktop import history.
+  const importState = useApi<ImportStatus>(
+    mobileShell ? null : "/api/import/status",
+  );
+  const historyState = useApi<ImportHistory>(
+    mobileShell ? null : "/api/import/history",
+  );
+  const refreshState = useRefreshStatus(!mobileShell);
+  const refresh = (refreshState.data ??
+    (meta?.refresh as DataRefreshStatus | undefined) ??
+    null) as DataRefreshStatus | null;
+  const summary = (refresh?.lastResult as DataRefreshSummary | null) ?? null;
+  const nowMs = useNow(15_000);
   const [from, setFrom] = useState(defaultFrom);
   const [to, setTo] = useState(isoToday);
   const [busy, setBusy] = useState(false);
@@ -95,40 +741,50 @@ export function DataPage({
 
   // A later automatic success clears a stale manual-retry error.
   useEffect(() => {
-    if (refresh?.lastSuccessAt) setRefreshError(null);
-  }, [refresh?.lastSuccessAt]);
+    if (refresh?.lastSuccessAt || refresh?.running) setRefreshError(null);
+  }, [refresh?.lastSuccessAt, refresh?.running]);
 
-  // Reload the coverage and import tables when a background import finishes,
-  // so this page does not keep showing the previous session until a reload.
-  const lastSuccessRef = useRef<string | null | undefined>(undefined);
+  // Reload the coverage and import tables when the first import lands, not
+  // only when the whole run (including the slow profile pass) finishes. This
+  // is what makes newly imported prices visible while profiles still update.
+  const refreshKeyRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    const next = refresh?.lastSuccessAt ?? null;
-    if (lastSuccessRef.current === undefined) {
-      lastSuccessRef.current = next;
+    const key = `${refresh?.firstImportAt ?? ""}|${
+      refresh?.lastSuccessAt ?? ""
+    }`;
+    if (refreshKeyRef.current === undefined) {
+      refreshKeyRef.current = key;
       return;
     }
-    if (next && next !== lastSuccessRef.current) {
+    if (
+      key !== refreshKeyRef.current &&
+      (refresh?.firstImportAt || refresh?.lastSuccessAt)
+    ) {
       coverageState.reload();
       importState.reload();
       historyState.reload();
+      onDataChanged?.();
     }
-    lastSuccessRef.current = next;
+    refreshKeyRef.current = key;
   }, [
+    refresh?.firstImportAt,
     refresh?.lastSuccessAt,
     coverageState.reload,
     importState.reload,
     historyState.reload,
+    onDataChanged,
   ]);
 
   const importStatus = importState.data;
   const history = historyState.data?.entries ?? [];
+  const coverage = coverageState.data;
 
   async function copyPath() {
     if (!importStatus) return;
     try {
       await navigator.clipboard.writeText(importStatus.dataDir);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      setTimeout(() => setCopied(false), 1_500);
     } catch {
       setCopied(false);
     }
@@ -137,9 +793,14 @@ export function DataPage({
   async function triggerRefresh(force: boolean, details = false) {
     setTriggering(true);
     setRefreshError(null);
+    // The API acknowledges a run with 202 immediately. If it does not answer,
+    // clear the "Starting…" state instead of leaving the page stuck.
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
     try {
       await api("/api/refresh/run", {
         method: "POST",
+        signal: controller.signal,
         body: JSON.stringify({
           ...(force ? { force: true } : {}),
           ...(details ? { details: true } : {}),
@@ -147,8 +808,15 @@ export function DataPage({
       });
       refreshState.reload();
     } catch (cause) {
-      setRefreshError(cause instanceof Error ? cause.message : String(cause));
+      const raw =
+        cause instanceof Error && cause.name === "AbortError"
+          ? "The local API did not answer within 15 seconds. Check that the app is still running, then retry."
+          : cause instanceof Error
+            ? cause.message
+            : String(cause);
+      setRefreshError(describeTriggerError(raw));
     } finally {
+      window.clearTimeout(timeout);
       setTriggering(false);
     }
   }
@@ -159,7 +827,9 @@ export function DataPage({
     setPreview(null);
     try {
       const response = await api<ImportPreview>(
-        `/api/import/preview?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+        `/api/import/preview?from=${encodeURIComponent(
+          from,
+        )}&to=${encodeURIComponent(to)}`,
       );
       setPreview(response);
     } catch (cause) {
@@ -179,6 +849,7 @@ export function DataPage({
         body: JSON.stringify({ from, to }),
       });
       setResult(response);
+      coverageState.reload();
       importState.reload();
       historyState.reload();
       onDataChanged?.();
@@ -191,759 +862,849 @@ export function DataPage({
   }
 
   if (!meta) {
-    return <Spinner label="Loading data status" />;
+    return (
+      <div className="data-page">
+        <section className="data-status data-status-neutral">
+          <p className="data-eyebrow">Data &amp; updates</p>
+          <h1 className="data-title">Reading the local database</h1>
+          <p className="data-subtitle">
+            Opening the store and the latest import status.
+          </p>
+          <SkeletonRows rows={4} />
+        </section>
+        <div className="data-layout">
+          <div className="data-column">
+            <Panel title="Last import">
+              <SkeletonRows rows={4} />
+            </Panel>
+            <Panel title="Dataset health">
+              <SkeletonRows rows={6} />
+            </Panel>
+          </div>
+          <aside className="data-column">
+            <Panel title="Local database">
+              <SkeletonRows rows={4} />
+            </Panel>
+            <Panel title="Source">
+              <SkeletonRows rows={3} />
+            </Panel>
+          </aside>
+        </div>
+      </div>
+    );
   }
 
-  const coverage = coverageState.data;
+  const timeline =
+    refresh?.phases && refresh.phases.length > 0
+      ? refresh.phases
+      : (summary?.phases ?? []);
+  const activeStep = refresh
+    ? currentStep(timeline, refresh.phase)
+    : 0;
+  const progressPercent =
+    refresh?.phase === "done"
+      ? 100
+      : refresh?.phase === "error"
+        ? Math.round((activeStep / PHASE_STEPS.length) * 100)
+        : Math.min(
+            95,
+            Math.round(((activeStep + 0.35) / PHASE_STEPS.length) * 100),
+          );
+  const actionsDisabled =
+    triggering ||
+    refresh?.running === true ||
+    (refresh ? !refresh.enabled : meta.edition !== "free");
+
+  if (mobileShell) {
+    return (
+      <div className="data-page data-page-mobile">
+        <SnapshotPanel meta={meta} summary={summary} title="Snapshot" />
+        <DatasetHealthPanel
+          coverage={coverage}
+          loading={coverageState.loading}
+        />
+        <Panel
+          title="Offline limits"
+          subtitle="This build runs from a data pack, not a live feed."
+        >
+          <ul className="data-limits">
+            <li>
+              Market pages read the bundled snapshot. The Live market page
+              reads ShareSansar when the phone is online and keeps the last
+              values with a warning when it cannot.
+            </li>
+            <li>
+              No intraday history, backtests or archive imports on the phone.
+            </li>
+            <li>
+              Update the pack from the app menu (⋮) → Check for data updates.
+            </li>
+          </ul>
+        </Panel>
+        <SourcePanel meta={meta} />
+        <LimitsPanel />
+      </div>
+    );
+  }
+
+  const tone = statusToneName(refresh);
+  const canRun = !actionsDisabled;
 
   return (
-    <div className="stack">
-      <div className="stats-row">
-        <Stat
-          label="Edition"
-          value={meta.edition === "free" ? "Free" : "Licensed"}
-        />
-        <Stat label="Companies" value={meta.store.companies.toLocaleString()} />
-        <Stat label="Candles" value={meta.store.candles.toLocaleString()} />
-        <Stat label="Quotes" value={meta.store.quotes.toLocaleString()} hint="end-of-day closes" />
-        <Stat
-          label="Store state"
-          value={
-            <DataStateBadge
-              state={meta.dataState.state}
-              classification={meta.dataState.classification}
-            />
-          }
-          hint={<AsOf value={meta.dataState.lastAsOf} />}
-        />
-      </div>
-
-      <Card
-        title="Automatic updates"
-        subtitle="The app checks the public archive itself while it is running"
-        action={
-          refresh ? (
-            <Badge
-              tone={
-                !refresh.enabled
-                  ? "neutral"
-                  : refresh.running
-                    ? "info"
-                    : refresh.lastError
-                      ? "warn"
-                      : "good"
+    <div className="data-page">
+      <section
+        className={`data-status data-status-${tone}`}
+        aria-busy={refresh?.running === true}
+      >
+        <div className="data-status-top">
+          <div className="data-status-copy">
+            <p className="data-eyebrow">Data &amp; updates</p>
+            <h1 className="data-title">
+              {statusTitle(refresh, refreshState.loading)}
+            </h1>
+            <p className="data-subtitle" role="status" aria-live="polite">
+              {!refresh && refreshState.loading
+                ? "Reading the latest import status…"
+                : statusSubtitle(refresh, nowMs)}
+            </p>
+          </div>
+          <div className="data-status-actions">
+            <button
+              className="button"
+              disabled={!canRun}
+              onClick={() => void triggerRefresh(false)}
+              title={
+                refresh && !refresh.enabled
+                  ? "Automatic updates are off in this build"
+                  : "Check the public archive and import new sessions"
               }
             >
-              {!refresh.enabled
-                ? "off"
-                : refresh.running
-                  ? "updating"
-                  : refresh.lastError
-                    ? "retrying"
-                    : "on"}
-            </Badge>
-          ) : undefined
-        }
-      >
-        {refreshState.loading && !refresh ? (
-          <Spinner label="Reading update status" />
-        ) : !refresh ? (
-          <EmptyState title="Update status unavailable">
-            {refreshState.error ?? "Check the local API."}
-          </EmptyState>
-        ) : (
-          <>
-            <p className="muted">
-              {refresh.scheduleMode === "market" ? (
-                <>
-                  On launch, and after the NEPSE close (15:10 NPT) with retries
-                  until that session is published, the app checks the public
-                  archive and imports new end-of-day sessions while it is
-                  running. Keep it in the tray so the check can happen. Your
-                  watchlist, portfolio and notes are never touched.
-                </>
-              ) : (
-                <>
-                  On launch and every{" "}
-                  {refresh.intervalMinutes >= 60
-                    ? `${Math.round(refresh.intervalMinutes / 60)} hours`
-                    : `${refresh.intervalMinutes} minutes`}
-                  , the app checks the public archive for new end-of-day
-                  sessions, imports them into this database and keeps the raw
-                  snapshot. Your watchlist, portfolio and notes are never
-                  touched.
-                </>
-              )}
-            </p>
-
-            {refresh.running ? (
-              <Notice tone="info">
-                <strong>Updating:</strong> {refreshPhaseLabel(refresh.phase)}
-                {refresh.lastProgress ? ` · ${refresh.lastProgress}` : "…"}
-              </Notice>
-            ) : refresh.lastError ? (
-              <Notice tone="warn">
-                <strong>Last automatic update failed.</strong>{" "}
-                {refresh.lastError}
-                {refresh.nextCheckAt && (
-                  <> Next retry around {formatCheckTime(refresh.nextCheckAt)}.</>
-                )}
-              </Notice>
-            ) : null}
-
-            {!refresh.running &&
-              !refresh.lastError &&
-              refresh.lastResult?.cacheNote && (
-                <Notice tone="info">{refresh.lastResult.cacheNote}</Notice>
-              )}
-
-            <div className="kv">
-              <div>
-                <span>Status</span>
-                <strong>
-                  {!refresh.enabled
-                    ? "disabled"
-                    : refresh.running
-                      ? refreshPhaseLabel(refresh.phase)
-                      : refresh.lastError
-                        ? "waiting to retry"
-                        : refresh.lastSuccessAt
-                          ? "up to date"
-                          : "waiting for first check"}
-                </strong>
-              </div>
-              <div>
-                <span>Last success</span>
-                <strong>
-                  {refresh.lastSuccessAt
-                    ? refresh.lastSuccessAt.slice(0, 16).replace("T", " ")
-                    : "not yet"}
-                </strong>
-              </div>
-              <div>
-                <span>Next check</span>
-                <strong>
-                  {refresh.enabled
-                    ? formatCheckTime(refresh.nextCheckAt)
-                    : "off"}
-                </strong>
-              </div>
-              <div>
-                <span>Latest session</span>
-                <strong>
-                  {refresh.latestSession ??
-                    nptDate(meta.dataState.lastAsOf) ??
-                    "—"}
-                </strong>
-              </div>
-              <div>
-                <span>Archive commit</span>
-                <code>
-                  {refresh.commit ? refresh.commit.slice(0, 10) : "—"}
-                </code>
-              </div>
-              <div>
-                <span>Profiles and fundamentals</span>
-                <strong>
-                  {refresh.detailsEnabled ? "included" : "not included"}
-                </strong>
-              </div>
-            </div>
-
-            {refresh.lastResult && (
-              <p className="muted small">
-                Last run imported{" "}
-                {refresh.lastResult.companies.toLocaleString()} companies,{" "}
-                {refresh.lastResult.candles.toLocaleString()} candles and{" "}
-                {refresh.lastResult.quotes.toLocaleString()} quotes from session{" "}
-                {refresh.lastResult.latestSession ?? "—"}
-                {refresh.lastResult.warnings > 0
-                  ? ` with ${refresh.lastResult.warnings} warning${
-                      refresh.lastResult.warnings === 1 ? "" : "s"
-                    }`
-                  : ""}
-                .
-                {refresh.lastResult.quarantinedCandles ? (
-                  <>
-                    {" "}
-                    {refresh.lastResult.quarantinedCandles.toLocaleString()}{" "}
-                    suspicious candle row
-                    {refresh.lastResult.quarantinedCandles === 1 ? "" : "s"} were
-                    quarantined before import.
-                  </>
-                ) : null}
-              </p>
-            )}
-
-            {refresh.lastResult?.backupPath && (
-              <p className="muted small">
-                Pre-import backup:{" "}
-                <code>{refresh.lastResult.backupPath}</code>
-              </p>
-            )}
-
-            <div className="form-actions">
-              <button
-                className="button"
-                disabled={!refresh.enabled || refresh.running || triggering}
-                onClick={() => void triggerRefresh(false)}
-              >
-                {triggering || refresh.running
-                  ? "Checking…"
-                  : "Check for updates"}
-              </button>
-              <button
-                className="button button-ghost"
-                disabled={!refresh.enabled || refresh.running || triggering}
-                onClick={() => void triggerRefresh(true)}
-                title="Download the archive again even when the archive commit has not changed"
-              >
-                Re-download archive
-              </button>
-              <button
-                className="button button-ghost"
-                disabled={!refresh.enabled || refresh.running || triggering}
-                onClick={() => void triggerRefresh(false, true)}
-                title="Also fetch company profiles, fundamentals and company events from the public pages. This slower pass can take 10 to 25 minutes and keeps running in the background."
-              >
-                Fetch company profiles
-              </button>
-            </div>
-
-            {refreshError && <p className="form-error">{refreshError}</p>}
-
-            {!refresh.enabled && (
-              <Notice tone="warn">
-                {meta.edition === "free" ? (
-                  <>
-                    Automatic updates are off. Set{" "}
-                    <code>NEPSE_AUTO_REFRESH=1</code> before launching the app to
-                    turn them back on, or use the offline import below.
-                  </>
-                ) : (
-                  <>
-                    Automatic updates run in the Free Edition. This build is
-                    running the Licensed edition, so background updates are off.
-                    Use the offline import below, or launch a Free Edition build.
-                  </>
-                )}
-              </Notice>
-            )}
-
-            <p className="muted small">
-              Price history, index history, quotes, the latest floorsheet,
-              corporate actions, news and IPOs refresh on every automatic run.
-              Company profiles, fundamentals and company events use the slower
-              details pass: use <strong>Fetch company profiles</strong> for a
-              one-off run, or set <code>NEPSE_AUTO_DETAILS=1</code> to include
-              it in every automatic check.
-            </p>
-          </>
-        )}
-      </Card>
-
-      <Card
-        title="Provider"
-        subtitle="The product reads only the provider contract, never a vendor SDK"
-        action={
-          meta.provider ? (
-            <DataStateBadge
-              state={meta.dataState.state}
-              classification={meta.dataState.classification}
-              showClassification={false}
-            />
-          ) : undefined
-        }
-      >
-        {meta.provider ? (
-          <div className="kv">
-            <div>
-              <span>Name</span>
-              <strong>{meta.provider.name}</strong>
-            </div>
-            <div>
-              <span>Id</span>
-              <code>{meta.provider.id}</code>
-            </div>
-            <div>
-              <span>Production ready</span>
-              <Badge tone="bad">
-                {meta.provider.productionReady ? "yes" : "no"}
-              </Badge>
-            </div>
-            <div>
-              <span>Reliability</span>
-              <strong>{meta.provider.reliability}</strong>
-            </div>
-          </div>
-        ) : (
-          <EmptyState title="No provider configured">
-            {meta.providerError ?? "Check your environment."}
-          </EmptyState>
-        )}
-      </Card>
-
-      <Card
-        title="Dataset availability"
-        subtitle="What is actually stored, separate from what the provider could read"
-        footer={
-          <>
-            A capability the provider implements is not proof that data exists:
-            this source publishes company profiles, displayed key ratios,
-            corporate actions, the latest floorsheet, news, the IPO pipeline and
-            mutual-fund NAVs. It publishes no free
-            intraday history and no mutual-fund portfolio holdings, so those stay
-            unavailable and are never filled with mock or inferred values.
-            Indicators, breadth and sector heat elsewhere in the app are labelled{" "}
-            <em>derived</em> mathematics on the stored end-of-day closes.
-          </>
-        }
-      >
-        {coverageState.loading ? (
-          <Spinner />
-        ) : !coverage ? (
-          <EmptyState title="Coverage unavailable" />
-        ) : coverage.datasets ? (
-          <div className="table-scroll">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Dataset</th>
-                  <th>Stored</th>
-                  <th>Session</th>
-                  <th>Basis</th>
-                  <th>Provider reads it</th>
-                  <th>Notes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...coverage.datasets]
-                  .sort((a, b) => Number(b.available) - Number(a.available))
-                  .map((dataset) => (
-                    <tr key={dataset.capability}>
-                      <td>
-                        <strong>
-                          {CAPABILITY_LABELS[dataset.capability] ?? dataset.capability}
-                        </strong>
-                      </td>
-                      <td>
-                        <Badge tone={dataset.available ? "good" : "neutral"}>
-                          {dataset.available ? "available" : "unavailable"}
-                        </Badge>
-                      </td>
-                      <td className="muted">
-                        {dataset.session === "eod"
-                          ? "end-of-day"
-                          : dataset.session === "static"
-                            ? "reference"
-                            : "—"}
-                      </td>
-                      <td>
-                        <Badge
-                          tone={
-                            dataset.classification === "DERIVED"
-                              ? "info"
-                              : dataset.classification === "MISSING"
-                                ? "neutral"
-                                : "good"
-                          }
-                        >
-                          {dataset.classification === "DERIVED"
-                            ? "derived"
-                            : dataset.classification === "MISSING"
-                              ? "missing"
-                              : "source"}
-                        </Badge>
-                      </td>
-                      <td className="muted">{dataset.implemented ? "yes" : "no"}</td>
-                      <td className="muted small">
-                        {dataset.note ?? dataset.unavailableReason ?? ""}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="chips">
-            {[...coverage.available, ...coverage.missing].map((capability) => {
-              const available = coverage.available.includes(capability);
-              return (
-                <span
-                  key={capability}
-                  className={`chip ${available ? "chip-on" : "chip-off"}`}
-                  title={
-                    available
-                      ? "Implemented by this provider; check the data panels for actual availability"
-                      : "Not implemented by this provider"
-                  }
-                >
-                  {CAPABILITY_LABELS[capability] ?? capability}
-                </span>
-              );
-            })}
-          </div>
-        )}
-      </Card>
-
-      <Card
-        title="Offline import (fallback)"
-        subtitle="Only for CSV files you supply yourself; automatic updates cover normal use"
-        action={
-          <div className="card-actions">
-            <Badge tone={importStatus?.canImport ? "good" : "warn"}>
-              {importStatus?.canImport ? "free edition" : "import disabled"}
-            </Badge>
+              {refresh?.running
+                ? "Updating…"
+                : triggering
+                  ? "Starting…"
+                  : refresh?.lastError
+                    ? "Retry now"
+                    : "Check for updates"}
+            </button>
+            <button
+              className="button button-ghost"
+              disabled={!canRun}
+              onClick={() => void triggerRefresh(false, true)}
+              title="Also fetch company profiles, fundamentals and company events from the public pages. This slower pass can take 10 to 25 minutes; prices are imported first."
+            >
+              Company profiles
+            </button>
             <button
               className="button button-ghost button-small"
-              onClick={importState.reload}
+              disabled={!canRun}
+              onClick={() => void triggerRefresh(true)}
+              title="Download the archive again even when its commit has not changed"
             >
-              Refresh
+              Re-download archive
             </button>
           </div>
-        }
-      >
-        {importState.loading ? (
-          <Spinner label="Reading data directory" />
-        ) : !importStatus ? (
-          <EmptyState title="Import status unavailable">
-            {importState.error ?? "Check the local API."}
-          </EmptyState>
-        ) : (
+        </div>
+
+        <p className="data-action-note">
+          Prices, indices, floorsheet, news and IPOs import first. The company
+          profile and fundamentals pass is slower (10–25 minutes) and can be
+          run separately.
+        </p>
+
+        {refresh?.running && (
           <>
-            <p className="muted">
-              Automatic updates keep the database current from the public
-              archive. Use this wizard only when you are offline or need to
-              import operator-supplied CSVs. Put the files below in this folder
-              and preview or run the import. Minimum useful set:{" "}
-              <code>companies.csv</code> plus{" "}
-              <code>ohlc/&lt;SYMBOL&gt;.csv</code>.
-            </p>
-
-            {!importStatus.ready && (
-              <Notice tone="warn">
-                Still missing:{" "}
-                {importStatus.missing.map((item) => (
-                  <code key={item}>{item}</code>
-                ))}
-                . Add those files to <code>{importStatus.dataDir}</code>, press{" "}
-                <strong>Refresh</strong>, then run the import.
-              </Notice>
-            )}
-
-            <div className="kv">
-              <div>
-                <span>Data directory</span>
-                <code>{importStatus.dataDir}</code>
-                <button
-                  className="button button-ghost button-small"
-                  onClick={() => void copyPath()}
-                >
-                  {copied ? "Copied" : "Copy path"}
-                </button>
-              </div>
-              <div>
-                <span>OHLC files</span>
-                <strong>{importStatus.ohlc.length}</strong>
-              </div>
-              <div>
-                <span>Index files</span>
-                <strong>{importStatus.indices.length}</strong>
-              </div>
-              <div>
-                <span>Last import</span>
-                <strong>
-                  {meta.store.lastFetchedAt
-                    ? meta.store.lastFetchedAt.slice(0, 16).replace("T", " ")
-                    : "never"}
-                </strong>
-              </div>
+            <div className="data-progress" aria-hidden="true">
+              <span style={{ width: `${progressPercent}%` }} />
             </div>
-
-            <div className="file-list">
-              {importStatus.files.map((file) => (
-                <div className="file-row" key={file.name}>
-                  <span>
-                    <code>{file.name}</code>
-                    {file.required && <span className="req">required</span>}
-                  </span>
-                  <Badge
-                    tone={
-                      file.exists ? "good" : file.required ? "bad" : "neutral"
-                    }
-                  >
-                    {file.exists
-                      ? `${(file.bytes / 1024).toFixed(1)} KB`
-                      : file.required
-                        ? "missing"
-                        : "optional"}
-                  </Badge>
-                </div>
-              ))}
+            <div className="data-progress-note">
+              <span>
+                {refresh.lastProgress ??
+                  refreshPhaseLabel(refresh.phase)}
+              </span>
+              <span>{formatDuration(refresh.elapsedMs)}</span>
             </div>
-
-            <p className="muted small">
-              OHLC files detected:{" "}
-              {importStatus.ohlc.length > 0
-                ? importStatus.ohlc
-                    .map((name) => name.replace(/\.csv$/i, ""))
-                    .slice(0, 12)
-                    .join(", ") +
-                  (importStatus.ohlc.length > 12 ? " …" : "")
-                : "none yet"}
-            </p>
-
-            <div className="form-grid import-run">
-              <label>
-                <span>History from</span>
-                <input
-                  type="date"
-                  value={from}
-                  onChange={(event) => setFrom(event.target.value)}
-                />
-              </label>
-              <label>
-                <span>History to</span>
-                <input
-                  type="date"
-                  value={to}
-                  onChange={(event) => setTo(event.target.value)}
-                />
-              </label>
-              <div className="form-actions">
-                <button
-                  className="button button-ghost"
-                  disabled={
-                    busy ||
-                    previewing ||
-                    !importStatus.canImport ||
-                    !importStatus.ready
-                  }
-                  onClick={() => void runPreview()}
-                >
-                  {previewing ? "Validating…" : "Preview (no writes)"}
-                </button>
-                <button
-                  className="button"
-                  disabled={
-                    busy ||
-                    previewing ||
-                    !importStatus.canImport ||
-                    !importStatus.ready
-                  }
-                  onClick={() => void runImport()}
-                >
-                  {busy ? "Importing…" : "Run import"}
-                </button>
-              </div>
-            </div>
-
-            <p className="muted small">
-              Offline fallback only. Automatic updates are the normal path. This
-              import reads files already in the folder above and never touches
-              your watchlist, portfolio or notes.
-            </p>
-
-            {error && <p className="form-error">{error}</p>}
-
-            {preview && (
-              <Notice tone="info">
-                <strong>Preview — nothing written.</strong>{" "}
-                {preview.preview.companies} companies,{" "}
-                {preview.preview.equitySeries} equity series,{" "}
-                {preview.preview.candleRows} candles,{" "}
-                {preview.preview.quotes} quotes.
-                {preview.preview.gaps.length > 0 && (
-                  <>
-                    {" "}
-                    {preview.preview.gaps.length} possible trading-day gap
-                    {preview.preview.gaps.length === 1 ? "" : "s"} detected
-                    (holidays unknown; nothing is filled).
-                  </>
-                )}
-                {preview.preview.warnings.length > 0 && (
-                  <ul className="limits">
-                    {preview.preview.warnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
-                )}
-              </Notice>
-            )}
-
-            {result && (
-              <Notice tone={result.result.status === "ok" ? "info" : "warn"}>
-                Imported {result.result.companies} companies,{" "}
-                {result.result.equitySeries} equity series,{" "}
-                {result.result.candleRows} candles, {result.result.quotes}{" "}
-                quotes.
-                {result.result.failedSymbols.length > 0 && (
-                  <> Skipped: {result.result.failedSymbols.join(", ")}.</>
-                )}
-                {result.result.gaps.length > 0 && (
-                  <>
-                    {" "}
-                    {result.result.gaps.length} possible gap
-                    {result.result.gaps.length === 1 ? "" : "s"} reported.
-                  </>
-                )}
-                {result.result.warnings.length > 0 && (
-                  <ul className="limits">
-                    {result.result.warnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
-                )}
-              </Notice>
+            {refresh.stalled && (
+              <p className="data-stalled">
+                No progress reported for a while.{" "}
+                {refresh.phase === "details"
+                  ? "The company-profile pass can take 10–25 minutes; prices and market data are already visible when the price-import step is done."
+                  : "The update may be waiting on the network. The last good data stays visible and the app will retry automatically."}
+              </p>
             )}
           </>
         )}
-      </Card>
 
-      <Card
-        title="Import history"
-        subtitle="Every run is logged with counts, warnings and failed symbols"
-        action={
-          <button
-            className="button button-ghost button-small"
-            onClick={historyState.reload}
-          >
-            Refresh
-          </button>
-        }
-      >
-        {historyState.loading ? (
-          <Spinner label="Loading import history" />
-        ) : history.length === 0 ? (
-          <EmptyState title="No imports recorded yet" />
+        {!refresh && refreshState.loading ? (
+          <SkeletonRows rows={4} />
         ) : (
-          <div className="table-scroll">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Started</th>
-                  <th>Status</th>
-                  <th className="right">Companies</th>
-                  <th className="right">Candles</th>
-                  <th className="right">Quotes</th>
-                  <th className="right">Failed</th>
-                  <th>Warnings</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.map((entry) => (
-                  <tr key={entry.id}>
-                    <td className="muted">
-                      {entry.startedAt.slice(0, 16).replace("T", " ")}
-                    </td>
-                    <td>
-                      <Badge tone={statusTone(entry.status)}>
-                        {entry.status}
-                      </Badge>
-                    </td>
-                    <td className="right">
-                      {entry.counts.companies ?? 0}
-                    </td>
-                    <td className="right">
-                      {entry.counts.candleRows ?? 0}
-                    </td>
-                    <td className="right">{entry.counts.quotes ?? 0}</td>
-                    <td className="right">
-                      {entry.counts.failedSymbols ?? 0}
-                    </td>
-                    <td className="muted small">
-                      {entry.warnings.length === 0
-                        ? "—"
-                        : `${entry.warnings.length} warning${entry.warnings.length === 1 ? "" : "s"}`}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <dl className="data-status-facts">
+              <Fact
+                label="Last check"
+                value={formatRelative(
+                  refresh?.lastAttemptAt ?? refresh?.lastSuccessAt,
+                  nowMs,
+                )}
+                title={
+                  refresh?.lastAttemptAt
+                    ? formatTimestamp(refresh.lastAttemptAt)
+                    : refresh?.lastSuccessAt
+                      ? formatTimestamp(refresh.lastSuccessAt)
+                      : undefined
+                }
+              />
+              <Fact
+                label="Last success"
+                value={formatRelative(refresh?.lastSuccessAt, nowMs)}
+                title={
+                  refresh?.lastSuccessAt
+                    ? formatTimestamp(refresh.lastSuccessAt)
+                    : undefined
+                }
+              />
+              <Fact
+                label="Next check"
+                value={
+                  !refresh || !refresh.enabled
+                    ? "off"
+                    : refresh.nextCheckAt
+                      ? `${formatRelative(refresh.nextCheckAt, nowMs)}${
+                          refresh.nextCheckKind === "retry" ? " · retry" : ""
+                        }`
+                      : refresh.running
+                        ? "after this run"
+                        : "soon"
+                }
+                title={
+                  refresh?.nextCheckAt
+                    ? formatTimestamp(refresh.nextCheckAt)
+                    : undefined
+                }
+              />
+              <Fact
+                label="Latest session"
+                value={
+                  refresh?.latestSession ??
+                  nptDate(meta.dataState.lastAsOf) ??
+                  "—"
+                }
+              />
+              <Fact
+                label="Prices visible"
+                value={formatRelative(
+                  refresh?.firstImportAt ?? refresh?.lastSuccessAt,
+                  nowMs,
+                )}
+                title={
+                  refresh?.firstImportAt
+                    ? `Imported at ${formatTimestamp(refresh.firstImportAt)}`
+                    : undefined
+                }
+              />
+            </dl>
+
+            <ol className="data-steps">
+              {PHASE_STEPS.map((step, index) => {
+                const state = refresh
+                  ? stepState(index, refresh, timeline)
+                  : "pending";
+                return (
+                  <li
+                    className={`data-step is-${state}`}
+                    key={step.label}
+                    title={step.hint}
+                  >
+                    <span className="data-step-label">
+                      <span className="data-step-dot" />
+                      {step.label}
+                    </span>
+                    <span className="data-step-meta">
+                      {refresh
+                        ? stepMeta(index, state, refresh, timeline, nowMs)
+                        : "waiting"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </>
         )}
-      </Card>
 
-      <Card
-        title="Updating the archive"
-        subtitle="Automatic by default; the manual pipeline remains for operators"
-      >
-        <p className="muted">
-          The Free Edition reads a community-maintained end-of-day
-          archive. The app fetches it on launch and every few hours, keeps the
-          raw snapshot, validates every row, and imports into the same namespace
-          without deleting your watchlist or portfolio. If the archive has not
-          changed, the check exits without downloading it again.
-        </p>
-        <p className="muted small">
-          Last stored session: <strong>{nptDate(meta.dataState.lastAsOf) ?? "—"}</strong>{" "}
-          ({describeAge(sessionAgeDays(meta.dataState.lastAsOf))}).
-        </p>
-        <details className="card-footer">
-          <summary>Developer and operator commands</summary>
-          <div className="card-footer-body">
-            <p className="muted small">
-              The desktop app uses the same pipeline as this command. Run it
-              from the repository when you need a one-off refresh outside the
-              app:
-            </p>
-            <div className="code-block">
-              <div>{UPDATE_COMMAND}</div>
-            </div>
-            <p className="muted small">
-              Other operator commands:
-            </p>
-            <div className="code-block">
-              <div>pnpm personal:sync --data-dir {importStatus?.dataDir ?? "<data directory>"}</div>
-              <div>pnpm personal:backup --out backup.db</div>
-              <div>pnpm personal:restore --from backup.db --force</div>
-            </div>
-            <p className="muted small">
-              Set <code>NEPSE_AUTO_REFRESH=0</code> to disable background checks,{" "}
-              <code>NEPSE_AUTO_REFRESH_INTERVAL_MINUTES</code> to change the
-              interval (minimum 15), and <code>NEPSE_AUTO_DETAILS=1</code> to
-              include the slow company-profile and fundamentals pass.
-            </p>
-          </div>
-        </details>
-      </Card>
+        {refresh?.running && refresh.firstImportAt && (
+          <Notice tone="info">
+            <strong>Prices and market data are already visible.</strong> The
+            slower company-profile pass is still running. You can keep using
+            the app; this page will update when it finishes.
+          </Notice>
+        )}
 
-      <Card title="What the free edition cannot do" subtitle="Honest limits">
-        <ul className="limits">
-          <li>
-            No verified multi-year fundamentals history; key ratios are the
-            latest values the public pages display, not audited statements.
-          </li>
-          <li>
-            No historical floorsheet or broker-flow archive: only the latest
-            public trading day is stored, and broker flows are derived from it.
-          </li>
-          <li>
-            No historical intraday archive: session-only intraday candles can be
-            built from live snapshots while the app is open, but there is no
-            free historical intraday history.
-          </li>
-          <li>
-            No mutual-fund portfolio holdings; only the published NAV series.
-          </li>
-          <li>
-            No corporate-action adjustment; long-window indicators are flagged.
-          </li>
-          <li>
-            No delisted-securities history, so backtests are
-            survivorship-biased.
-          </li>
-          <li>Free sources can change or disappear without notice.</li>
-          <li>
-            Redistribution rights for the public web sources are not granted;
-            do not publish a database containing this data.
-          </li>
-        </ul>
-        <p className="muted small">
-          Switching to a licensed provider creates a new namespace in the same
-          database. Existing free-source history is never overwritten.
-        </p>
-      </Card>
+        {!refresh?.running && refresh?.lastError && (
+          <Notice tone="error">
+            <strong>{refresh.lastError}</strong>
+            {refresh.nextCheckAt && (
+              <>
+                {" "}
+                Next automatic retry{" "}
+                {formatRelative(refresh.nextCheckAt, nowMs)}.
+              </>
+            )}
+            {refresh.lastSuccessAt && (
+              <>
+                {" "}
+                Your last good data from{" "}
+                {formatTimestamp(refresh.lastSuccessAt)} is still visible.
+              </>
+            )}
+          </Notice>
+        )}
+
+        {!refresh?.running &&
+          !refresh?.lastError &&
+          summary?.cacheNote && <Notice tone="warn">{summary.cacheNote}</Notice>}
+
+        {!refresh?.running &&
+          !refresh?.lastError &&
+          refresh?.lastOutcome === "partial" && (
+            <Notice tone="warn">
+              <strong>The import completed with source warnings.</strong> Prices
+              were written; failed sources are listed under the last import.
+              The app will try again on the next check.
+            </Notice>
+          )}
+
+        {!refresh?.enabled && refresh && (
+          <Notice tone="warn">
+            {meta.edition === "free" ? (
+              <>
+                Automatic updates are turned off. Set{" "}
+                <code>NEPSE_AUTO_REFRESH=1</code> before launching the app to
+                turn them back on, or use the offline CSV import below.
+              </>
+            ) : (
+              <>
+                This is the Licensed edition, so background updates are off.
+                Use the offline CSV import below, or launch a Free Edition
+                build.
+              </>
+            )}
+          </Notice>
+        )}
+
+        {refreshError && (
+          <Notice tone="error">
+            {refreshError}{" "}
+            <button
+              className="linklike"
+              onClick={() => void triggerRefresh(false)}
+            >
+              Try again
+            </button>
+          </Notice>
+        )}
+
+        {refreshState.error && refresh && (
+          <p className="data-fine data-stale">
+            Status may be stale: {refreshState.error}.{" "}
+            {refreshState.updatedAt
+              ? `Last read ${formatRelative(
+                  new Date(refreshState.updatedAt).toISOString(),
+                  nowMs,
+                )}.`
+              : ""}{" "}
+            <button className="linklike" onClick={refreshState.reload}>
+              Retry status
+            </button>
+          </p>
+        )}
+
+        {!refresh && !refreshState.loading && (
+          <p className="data-fine data-stale">
+            The status endpoint did not answer. You can still start a check
+            with the button above, or retry the status read.{" "}
+            <button className="linklike" onClick={refreshState.reload}>
+              Retry status
+            </button>
+          </p>
+        )}
+      </section>
+
+      <div className="data-layout">
+        <div className="data-column">
+          <Panel
+            title="Last import"
+            subtitle="What the most recent completed run wrote."
+            action={
+              summary ? (
+                <Badge
+                  tone={summary.outcome === "partial" ? "warn" : "good"}
+                >
+                  {summary.outcome === "partial" ? "partial" : "complete"}
+                </Badge>
+              ) : undefined
+            }
+          >
+            {!summary ? (
+              <p className="data-empty">
+                No completed import yet. The first automatic check fills the
+                database; you can also start one above.
+              </p>
+            ) : (
+              <>
+                <dl className="data-facts">
+                  <Fact
+                    label="Finished"
+                    value={formatTimestamp(summary.finishedAt)}
+                  />
+                  <Fact
+                    label="Duration"
+                    value={formatDuration(summary.durationMs)}
+                  />
+                  <Fact
+                    label="Session"
+                    value={summary.latestSession ?? "—"}
+                  />
+                  <Fact
+                    label="Companies"
+                    value={summary.companies.toLocaleString()}
+                  />
+                  <Fact
+                    label="Candles"
+                    value={summary.candles.toLocaleString()}
+                  />
+                  <Fact
+                    label="Quotes"
+                    value={summary.quotes.toLocaleString()}
+                  />
+                  <Fact
+                    label="Profiles"
+                    value={
+                      summary.detailsIncluded
+                        ? summary.detailsSynced
+                          ? "imported"
+                          : "did not finish"
+                        : "not requested"
+                    }
+                  />
+                  <Fact
+                    label="Archive commit"
+                    value={
+                      <code className="data-inline-code">
+                        {summary.commit ? summary.commit.slice(0, 10) : "—"}
+                      </code>
+                    }
+                    title={summary.commit}
+                  />
+                </dl>
+
+                {summary.bulkFailures > 0 && (
+                  <p className="data-fine">
+                    {plural(
+                      summary.bulkFailures,
+                      "public web request failed",
+                      "public web requests failed",
+                    )}
+                    . The archive import still completed; details are in the
+                    source report.
+                  </p>
+                )}
+                {summary.warningMessages?.some((warning) =>
+                  /public web datasets unavailable/i.test(warning),
+                ) && (
+                  <p className="data-fine">
+                    The public market datasets (indices, floorsheet, news,
+                    IPOs) were unavailable. Prices from the archive were still
+                    imported.
+                  </p>
+                )}
+                {summary.detailsIncluded && !summary.detailsSynced && (
+                  <p className="data-fine">
+                    Company profiles were requested but did not finish. Prices
+                    and market data were still imported and remain usable.
+                  </p>
+                )}
+                {(summary.quarantinedCandles ?? 0) > 0 && (
+                  <p className="data-fine">
+                    {plural(
+                      summary.quarantinedCandles ?? 0,
+                      "suspicious candle row was",
+                      "suspicious candle rows were",
+                    )}{" "}
+                    quarantined before import.
+                  </p>
+                )}
+
+                {summary.warnings > 0 && (
+                  <details className="data-warnings">
+                    <summary>
+                      {plural(summary.warnings, "warning", "warnings")} recorded
+                    </summary>
+                    <ul>
+                      {(summary.warningMessages ?? []).map((warning, index) => (
+                        <li key={`${index}-${warning}`}>{warning}</li>
+                      ))}
+                    </ul>
+                    {summary.warnings >
+                      (summary.warningMessages?.length ?? 0) && (
+                      <p className="data-fine">
+                        {summary.warnings -
+                          (summary.warningMessages?.length ?? 0)}{" "}
+                        more warning(s) are in the reports folder.
+                      </p>
+                    )}
+                  </details>
+                )}
+
+                {summary.backupPath && (
+                  <p className="data-fine">
+                    Safety backup:{" "}
+                    <code className="data-inline-code">
+                      {summary.backupPath}
+                    </code>
+                  </p>
+                )}
+              </>
+            )}
+          </Panel>
+
+          <DatasetHealthPanel
+            coverage={coverage}
+            loading={coverageState.loading}
+          />
+
+          <details className="data-panel data-disclosure data-desktop-only">
+            <summary>
+              <span>Offline CSV import (fallback)</span>
+              <span className="data-summary-meta">
+                {importStatus?.canImport
+                  ? "Free Edition"
+                  : "import disabled"}
+              </span>
+            </summary>
+            <div className="data-disclosure-body">
+              {importState.loading && !importStatus ? (
+                <SkeletonRows rows={5} />
+              ) : !importStatus ? (
+                <p className="data-empty">
+                  Import status is unavailable.{" "}
+                  {importState.error ?? "Check the local API."}{" "}
+                  <button className="linklike" onClick={importState.reload}>
+                    Retry
+                  </button>
+                </p>
+              ) : (
+                <>
+                  <p className="data-fine">
+                    Automatic updates are the normal path. Use this only when
+                    you are offline or need to import operator-supplied CSVs.
+                    Put the files in the data folder, then preview or run the
+                    import. Minimum useful set:{" "}
+                    <code>companies.csv</code> plus{" "}
+                    <code>ohlc/&lt;SYMBOL&gt;.csv</code>.
+                  </p>
+
+                  {!importStatus.ready && (
+                    <Notice tone="warn">
+                      Still missing:{" "}
+                      {importStatus.missing.map((item) => (
+                        <code key={item}>{item}</code>
+                      ))}
+                      . Add those files to <code>{importStatus.dataDir}</code>,
+                      press <strong>Refresh</strong>, then run the import.
+                    </Notice>
+                  )}
+
+                  <dl className="data-facts">
+                    <Fact
+                      label="Data directory"
+                      value={
+                        <>
+                          <code className="data-inline-code">
+                            {importStatus.dataDir}
+                          </code>
+                          <button
+                            className="button button-ghost button-small"
+                            onClick={() => void copyPath()}
+                          >
+                            {copied ? "Copied" : "Copy path"}
+                          </button>
+                        </>
+                      }
+                    />
+                    <Fact label="OHLC files" value={importStatus.ohlc.length} />
+                    <Fact
+                      label="Index files"
+                      value={importStatus.indices.length}
+                    />
+                    <Fact
+                      label="Last import"
+                      value={
+                        meta.store.lastFetchedAt
+                          ? formatTimestamp(meta.store.lastFetchedAt)
+                          : "never"
+                      }
+                    />
+                  </dl>
+
+                  <div className="file-list">
+                    {importStatus.files.map((file) => (
+                      <div className="file-row" key={file.name}>
+                        <span>
+                          <code>{file.name}</code>
+                          {file.required && (
+                            <span className="req">required</span>
+                          )}
+                        </span>
+                        <Badge
+                          tone={
+                            file.exists
+                              ? "good"
+                              : file.required
+                                ? "bad"
+                                : "neutral"
+                          }
+                        >
+                          {file.exists
+                            ? `${(file.bytes / 1024).toFixed(1)} KB`
+                            : file.required
+                              ? "missing"
+                              : "optional"}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+
+                  <p className="data-fine">
+                    OHLC files detected:{" "}
+                    {importStatus.ohlc.length > 0
+                      ? importStatus.ohlc
+                          .map((name) => name.replace(/\.csv$/i, ""))
+                          .slice(0, 12)
+                          .join(", ") +
+                        (importStatus.ohlc.length > 12 ? " …" : "")
+                      : "none yet"}
+                  </p>
+
+                  <div className="form-grid import-run">
+                    <label>
+                      <span>History from</span>
+                      <input
+                        type="date"
+                        value={from}
+                        onChange={(event) => setFrom(event.target.value)}
+                      />
+                    </label>
+                    <label>
+                      <span>History to</span>
+                      <input
+                        type="date"
+                        value={to}
+                        onChange={(event) => setTo(event.target.value)}
+                      />
+                    </label>
+                    <div className="form-actions">
+                      <button
+                        className="button button-ghost"
+                        disabled={
+                          busy ||
+                          previewing ||
+                          !importStatus.canImport ||
+                          !importStatus.ready
+                        }
+                        onClick={() => void runPreview()}
+                      >
+                        {previewing ? "Validating…" : "Preview (no writes)"}
+                      </button>
+                      <button
+                        className="button"
+                        disabled={
+                          busy ||
+                          previewing ||
+                          !importStatus.canImport ||
+                          !importStatus.ready
+                        }
+                        onClick={() => void runImport()}
+                      >
+                        {busy ? "Importing…" : "Run import"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="data-fine">
+                    This reads files already in the folder above and never
+                    touches your watchlist, portfolio or notes.
+                  </p>
+
+                  {error && <p className="form-error">{error}</p>}
+
+                  {preview && (
+                    <Notice tone="info">
+                      <strong>Preview — nothing written.</strong>{" "}
+                      {preview.preview.companies} companies,{" "}
+                      {preview.preview.equitySeries} equity series,{" "}
+                      {preview.preview.candleRows} candles,{" "}
+                      {preview.preview.quotes} quotes.
+                      {preview.preview.gaps.length > 0 && (
+                        <>
+                          {" "}
+                          {preview.preview.gaps.length} possible trading-day
+                          gap
+                          {preview.preview.gaps.length === 1 ? "" : "s"}{" "}
+                          detected (holidays unknown; nothing is filled).
+                        </>
+                      )}
+                      {preview.preview.warnings.length > 0 && (
+                        <ul className="limits">
+                          {preview.preview.warnings.map((warning) => (
+                            <li key={warning}>{warning}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </Notice>
+                  )}
+
+                  {result && (
+                    <Notice
+                      tone={result.result.status === "ok" ? "info" : "warn"}
+                    >
+                      Imported {result.result.companies} companies,{" "}
+                      {result.result.equitySeries} equity series,{" "}
+                      {result.result.candleRows} candles,{" "}
+                      {result.result.quotes} quotes.
+                      {result.result.failedSymbols.length > 0 && (
+                        <>
+                          {" "}
+                          Skipped: {result.result.failedSymbols.join(", ")}.
+                        </>
+                      )}
+                      {result.result.gaps.length > 0 && (
+                        <>
+                          {" "}
+                          {result.result.gaps.length} possible gap
+                          {result.result.gaps.length === 1 ? "" : "s"}{" "}
+                          reported.
+                        </>
+                      )}
+                      {result.result.warnings.length > 0 && (
+                        <ul className="limits">
+                          {result.result.warnings.map((warning) => (
+                            <li key={warning}>{warning}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </Notice>
+                  )}
+                </>
+              )}
+            </div>
+          </details>
+
+          <details className="data-panel data-disclosure data-desktop-only">
+            <summary>
+              <span>Import history</span>
+              <span className="data-summary-meta">
+                {history.length === 0
+                  ? "no runs"
+                  : plural(history.length, "run", "runs")}
+              </span>
+            </summary>
+            <div className="data-disclosure-body">
+              {historyState.loading && !historyState.data ? (
+                <SkeletonRows rows={4} />
+              ) : history.length === 0 ? (
+                <p className="data-empty">No imports recorded yet.</p>
+              ) : (
+                <div className="table-scroll">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Started</th>
+                        <th>Status</th>
+                        <th className="right">Companies</th>
+                        <th className="right">Candles</th>
+                        <th className="right">Quotes</th>
+                        <th className="right">Failed</th>
+                        <th>Warnings</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {history.map((entry) => (
+                        <tr key={entry.id}>
+                          <td className="muted">
+                            {formatTimestamp(entry.startedAt)}
+                          </td>
+                          <td>
+                            <Badge tone={statusTone(entry.status)}>
+                              {entry.status}
+                            </Badge>
+                          </td>
+                          <td className="right">
+                            {entry.counts.companies ?? 0}
+                          </td>
+                          <td className="right">
+                            {entry.counts.candleRows ?? 0}
+                          </td>
+                          <td className="right">
+                            {entry.counts.quotes ?? 0}
+                          </td>
+                          <td className="right">
+                            {entry.counts.failedSymbols ?? 0}
+                          </td>
+                          <td className="muted small">
+                            {entry.warnings.length === 0
+                              ? "—"
+                              : plural(
+                                  entry.warnings.length,
+                                  "warning",
+                                  "warnings",
+                                )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </details>
+        </div>
+
+        <aside className="data-column">
+          <SnapshotPanel meta={meta} summary={summary} />
+          <SourcePanel meta={meta} />
+          <details className="data-panel data-disclosure">
+            <summary>
+              <span>Operator commands</span>
+              <span className="data-summary-meta">one-off refresh</span>
+            </summary>
+            <div className="data-disclosure-body">
+              <p className="data-fine">
+                The app uses the same pipeline as this command:
+              </p>
+              <div className="code-block">
+                <div>{UPDATE_COMMAND}</div>
+              </div>
+              <p className="data-fine">Other operator commands:</p>
+              <div className="code-block">
+                <div>
+                  pnpm personal:sync --data-dir{" "}
+                  {importStatus?.dataDir ?? "<data directory>"}
+                </div>
+                <div>pnpm personal:backup --out backup.db</div>
+                <div>pnpm personal:restore --from backup.db --force</div>
+              </div>
+              <p className="data-fine">
+                Set <code>NEPSE_AUTO_REFRESH=0</code> to disable background
+                checks, <code>NEPSE_AUTO_REFRESH_INTERVAL_MINUTES</code> to
+                change the interval (minimum 15), and{" "}
+                <code>NEPSE_AUTO_DETAILS=1</code> to include the slow
+                company-profile pass every run.
+              </p>
+            </div>
+          </details>
+          <LimitsPanel />
+        </aside>
+      </div>
     </div>
   );
 }

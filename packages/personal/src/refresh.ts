@@ -19,6 +19,12 @@ import {
  * fetch and normalize the public archive, fetch the public web datasets,
  * then import everything into the local store.
  *
+ * The archive and bulk datasets are imported *before* the slow company-details
+ * pass. Prices, quotes, floorsheet, news and IPOs therefore become visible
+ * even when the details pass takes 10-25 minutes or fails entirely; profiles,
+ * fundamentals and company events are imported by a second sync only after
+ * that pass succeeds.
+ *
  * The desktop app calls this in the background so the client never has to
  * run a command or copy CSV files. It is deliberately separate from the CLI
  * so both paths share exactly one implementation.
@@ -30,6 +36,19 @@ export type RefreshPhase =
   | "bulk"
   | "details"
   | "sync";
+
+/**
+ * Injectable implementations. Production callers omit this; tests use it to
+ * exercise the ordering without touching the network or the real import.
+ */
+export interface PersonalRefreshDependencies {
+  acquireArchive?: typeof acquireNepseSource;
+  acquireBulk?: typeof acquireBulkData;
+  acquireDetails?: typeof acquireCompanyDetails;
+  sync?: typeof syncPersonalData;
+  validate?: typeof validateImportedStore;
+  backup?: typeof backupBeforeRefresh;
+}
 
 export interface PersonalRefreshOptions {
   dataDir: string;
@@ -55,6 +74,8 @@ export interface PersonalRefreshOptions {
   onPhase?: (phase: RefreshPhase) => void;
   onProgress?: (message: string) => void;
   now?: Date;
+  /** Overrides used by tests. Production callers should omit this. */
+  dependencies?: PersonalRefreshDependencies;
 }
 
 export interface PersonalRefreshResult {
@@ -64,8 +85,14 @@ export interface PersonalRefreshResult {
   archive: AcquireResult;
   bulk: BulkResult | null;
   details: CompanyDetailsResult | null;
+  /**
+   * The archive + bulk import. This always completes before the details pass
+   * starts, so a slow profile refresh cannot hold back prices and market data.
+   */
   sync: SyncResult;
-  /** Consistent SQLite backup written before the import, if it succeeded. */
+  /** The second import for profile/fundamental/event files, when it ran. */
+  detailsSync?: SyncResult | null;
+  /** Consistent SQLite backup written before the first import, if it succeeded. */
   backupPath: string | null;
   /** Post-import checks; null if the checks themselves could not run. */
   validation: ImportValidationReport | null;
@@ -145,6 +172,12 @@ export async function runPersonalRefresh(
   const from = options.from ?? "1990-01-01";
   const warnings: string[] = [];
   const reportsDir = join(options.dataDir, "reports");
+  const acquireArchive = options.dependencies?.acquireArchive ?? acquireNepseSource;
+  const acquireBulk = options.dependencies?.acquireBulk ?? acquireBulkData;
+  const acquireDetails = options.dependencies?.acquireDetails ?? acquireCompanyDetails;
+  const syncData = options.dependencies?.sync ?? syncPersonalData;
+  const validate = options.dependencies?.validate ?? validateImportedStore;
+  const backup = options.dependencies?.backup ?? backupBeforeRefresh;
 
   // The archive, bulk and details passes all write reports beside the data.
   // Create the directory up front so a first run cannot fail late.
@@ -158,7 +191,7 @@ export async function runPersonalRefresh(
 
   options.onPhase?.("archive");
   options.onProgress?.("fetching the public NEPSE archive");
-  const archive = await acquireNepseSource({
+  const archive = await acquireArchive({
     outputDir: options.dataDir,
     transport: options.transport ?? "http",
     ...(options.force !== undefined ? { force: options.force } : {}),
@@ -183,7 +216,7 @@ export async function runPersonalRefresh(
   options.onProgress?.("fetching public market, index, floorsheet and news datasets");
   let bulk: BulkResult | null = null;
   try {
-    bulk = await acquireBulkData({
+    bulk = await acquireBulk({
       dataDir: options.dataDir,
       from,
       to,
@@ -200,12 +233,40 @@ export async function runPersonalRefresh(
     warnings.push(`public web datasets unavailable: ${message(error)}`);
   }
 
+  // The archive and bulk datasets are backed up and imported first. This is
+  // the data the dashboard actually shows, so it must not wait for the slow
+  // per-company pass below.
+  options.onPhase?.("sync");
+  options.onProgress?.("backing up the local database");
+  const backupPath = backup(options.store, options.dataDir, now);
+  options.onProgress?.("importing archive and public market datasets");
+  const quarantinePath = join(
+    reportsDir,
+    `quarantine-${now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}.csv`,
+  );
+  const sync = await syncData({
+    provider: options.provider,
+    policy: options.policy,
+    store: options.store,
+    from,
+    to,
+    files: [...new Set([...archive.files, ...(bulk?.files ?? [])])],
+    dataDir: options.dataDir,
+    quarantinePath,
+    onProgress: (line) => options.onProgress?.(line),
+  });
+  warnings.push(...sync.warnings);
+
+  // The details pass is slow (hundreds of public pages) and may fail or
+  // block. It runs only after the first import is safely written, and its
+  // own import is isolated: neither failure can roll back or fail the run.
   let details: CompanyDetailsResult | null = null;
+  let detailsSync: SyncResult | null = null;
   if (options.includeDetails) {
     options.onPhase?.("details");
     options.onProgress?.("refreshing company profiles and fundamentals");
     try {
-      details = await acquireCompanyDetails({
+      details = await acquireDetails({
         dataDir: options.dataDir,
         ...(options.force !== undefined ? { force: options.force } : {}),
         maxAgeMinutes: options.detailsMaxAgeMinutes ?? 10_080,
@@ -218,45 +279,54 @@ export async function runPersonalRefresh(
         );
       }
     } catch (error) {
-      warnings.push(`company details unavailable: ${message(error)}`);
+      warnings.push(
+        `company details unavailable: ${message(error)}; prices and market data were already imported`,
+      );
+    }
+
+    if (details) {
+      try {
+        options.onPhase?.("sync");
+        options.onProgress?.(
+          "importing company profiles, fundamentals and company events",
+        );
+        detailsSync = await syncData({
+          provider: options.provider,
+          policy: options.policy,
+          store: options.store,
+          from,
+          to,
+          files: [
+            details.companyFile,
+            details.corporateActionsFile,
+            details.companyEventsFile,
+          ],
+          dataDir: options.dataDir,
+          quarantinePath,
+          onProgress: (line) => options.onProgress?.(line),
+        });
+        // The second import re-reads the same candle files, so its gap and
+        // quarantine warnings repeat the first import's; keep only new ones.
+        for (const warning of detailsSync.warnings) {
+          if (!warnings.includes(warning)) warnings.push(warning);
+        }
+      } catch (error) {
+        warnings.push(
+          `company details import failed: ${message(error)}; prices and market data were already imported`,
+        );
+      }
     }
   }
 
-  options.onPhase?.("sync");
-  options.onProgress?.("backing up the local database");
-  const backupPath = backupBeforeRefresh(options.store, options.dataDir, now);
-  options.onProgress?.("importing into the local database");
-  const files = [
-    ...archive.files,
-    ...(bulk?.files ?? []),
-    ...(details
-      ? [details.companyFile, details.corporateActionsFile, details.companyEventsFile]
-      : []),
-  ];
-  const uniqueFiles = [...new Set(files)];
-  const sync = await syncPersonalData({
-    provider: options.provider,
-    policy: options.policy,
-    store: options.store,
-    from,
-    to,
-    files: uniqueFiles,
-    dataDir: options.dataDir,
-    quarantinePath: join(
-      reportsDir,
-      `quarantine-${now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}.csv`,
-    ),
-    onProgress: (line) => options.onProgress?.(line),
-  });
-  warnings.push(...sync.warnings);
-
   // Report-only data quality pass. It never deletes or rewrites a row: the
   // report lands beside the import and at most a few lines reach the user.
+  // Run it after the final import so it sees any profile/event rows too.
+  const finalSync = detailsSync ?? sync;
   let validation: ImportValidationReport | null = null;
   try {
-    validation = validateImportedStore({
+    validation = validate({
       store: options.store,
-      providerId: sync.providerId,
+      providerId: finalSync.providerId,
       now,
     });
     const validationPath = join(reportsDir, "validation.json");
@@ -282,6 +352,7 @@ export async function runPersonalRefresh(
     bulk,
     details,
     sync,
+    detailsSync,
     backupPath,
     validation,
     warnings,

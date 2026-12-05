@@ -25,11 +25,16 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
 
 import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.Locale;
 
 /**
@@ -42,9 +47,13 @@ import java.util.Locale;
 public class MainActivity extends Activity {
 
     private static final String TAG = "NepseMobile";
-    private static final String APP_VERSION = "0.9.0";
+    private static final String APP_VERSION = "0.9.2";
     private static final String PREFS_NAME = "nepse_terminal_mobile";
     private static final String PREF_UPDATE_URL = "update_url";
+    private static final String PREF_LAST_PACK_CHECK_AT = "last_pack_check_at";
+    private static final String PREF_LAST_PACK_RESULT = "last_pack_result";
+    private static final String PREF_LAST_PACK_ERROR = "last_pack_error";
+    private static final String PREF_LAST_PACK_ERROR_AT = "last_pack_error_at";
     private static final String DEFAULT_UPDATE_URL =
             "https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/"
                     + "NEPSE-Terminal-" + APP_VERSION + "-mobile-pack.zip";
@@ -74,6 +83,9 @@ public class MainActivity extends Activity {
     private LocalStore localStore;
     private LocalServer server;
     private AlertDialog progressDialog;
+    private TextView progressStage;
+    private TextView progressDetail;
+    private ProgressBar progressBar;
     private boolean packUpdateRunning = false;
     private final Handler packUpdateHandler = new Handler(Looper.getMainLooper());
     private final Runnable packUpdateTick = new Runnable() {
@@ -261,6 +273,301 @@ public class MainActivity extends Activity {
                 .replace("'", "&#39;");
     }
 
+    // ---------------------------------------------------- pack update UX
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * A small, cancelable dialog with a stage line, a determinate/indeterminate
+     * progress bar and a detail line. Hiding it does not cancel the download;
+     * the background thread keeps going and the app reports the result.
+     */
+    private AlertDialog buildProgressDialog(String title) {
+        dismissProgress();
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int side = dp(20);
+        layout.setPadding(side, dp(14), side, dp(4));
+
+        progressStage = new TextView(this);
+        progressStage.setText("Starting");
+        progressStage.setTextSize(14);
+        progressStage.setTextColor(Color.parseColor("#E7EBF1"));
+        layout.addView(progressStage, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        progressBar = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        progressBar.setIndeterminate(true);
+        progressBar.setMax(1000);
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+        barParams.topMargin = dp(12);
+        layout.addView(progressBar, barParams);
+
+        progressDetail = new TextView(this);
+        progressDetail.setTextSize(12);
+        progressDetail.setTextColor(Color.parseColor("#9BA6B6"));
+        LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        detailParams.topMargin = dp(8);
+        layout.addView(progressDetail, detailParams);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(layout)
+                .setCancelable(true)
+                .setNegativeButton("Hide", null)
+                .create();
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface ignored) {
+                if (progressDialog == dialog) {
+                    progressDialog = null;
+                    progressStage = null;
+                    progressDetail = null;
+                    progressBar = null;
+                }
+            }
+        });
+        progressDialog = dialog;
+        dialog.show();
+        return dialog;
+    }
+
+    private void updateUpdateProgress(
+            final PackUpdater.Stage stage,
+            final String message,
+            final long received,
+            final long total
+    ) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (progressDialog == null) return;
+                if (progressStage != null && stage != null) {
+                    progressStage.setText(stageLabel(stage));
+                }
+                if (progressDetail != null) {
+                    progressDetail.setText(message);
+                }
+                if (progressBar == null) return;
+                if (total > 0) {
+                    progressBar.setIndeterminate(false);
+                    progressBar.setMax(1000);
+                    progressBar.setProgress((int) Math.max(0,
+                            Math.min(1000, received * 1000L / total)));
+                } else {
+                    progressBar.setIndeterminate(true);
+                }
+            }
+        });
+    }
+
+    private static String stageLabel(PackUpdater.Stage stage) {
+        if (stage == null) return "Updating";
+        switch (stage) {
+            case DOWNLOADING:
+                return "Downloading";
+            case EXTRACTING:
+                return "Unpacking";
+            case VERIFYING:
+                return "Verifying";
+            case INSTALLING:
+                return "Installing";
+            case DONE:
+                return "Complete";
+            default:
+                return "Updating";
+        }
+    }
+
+    private PackUpdater.Progress packProgress() {
+        return new PackUpdater.Progress() {
+            @Override
+            public void update(String message) {
+                updateUpdateProgress(null, message, -1, -1);
+            }
+
+            @Override
+            public void stage(PackUpdater.Stage stage, String message,
+                              long received, long total) {
+                updateUpdateProgress(stage, message, received, total);
+            }
+        };
+    }
+
+    private static String friendlyUpdateError(Throwable error) {
+        String raw = error == null || error.getMessage() == null
+                ? "" : error.getMessage().trim();
+        String lower = raw.toLowerCase(Locale.US);
+        if (lower.contains("enoent")
+                || lower.contains("unknownhost")
+                || lower.contains("unable to resolve host")
+                || lower.contains("failed to connect")
+                || lower.contains("connection")
+                || lower.contains("timeout")
+                || lower.contains("timed out")) {
+            return "Could not reach the update server. Check the internet connection and try again.";
+        }
+        if (lower.contains("http 404")) {
+            return "No data pack is published at the configured address yet.";
+        }
+        if (lower.contains("hash mismatch")) {
+            return "The downloaded pack failed verification. Nothing was installed; the current pack is unchanged. Try again.";
+        }
+        if (lower.contains("larger than") || lower.contains("too many entries")) {
+            return "The downloaded pack is invalid. Nothing was installed; the current pack is unchanged.";
+        }
+        return raw.isEmpty()
+                ? "The data pack update failed for an unknown reason." : raw;
+    }
+
+    private void recordPackCheck(String result, String error) {
+        SharedPreferences.Editor editor = prefs.edit();
+        editor.putLong(PREF_LAST_PACK_CHECK_AT, System.currentTimeMillis());
+        editor.putString(PREF_LAST_PACK_RESULT, result);
+        if (error == null || error.isEmpty()) {
+            editor.remove(PREF_LAST_PACK_ERROR);
+            editor.remove(PREF_LAST_PACK_ERROR_AT);
+        } else {
+            editor.putString(PREF_LAST_PACK_ERROR, error);
+            editor.putLong(PREF_LAST_PACK_ERROR_AT, System.currentTimeMillis());
+        }
+        editor.apply();
+    }
+
+    private static String formatWhen(long millis) {
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                .format(new Date(millis));
+    }
+
+    private String lastPackCheckText() {
+        long at = prefs.getLong(PREF_LAST_PACK_CHECK_AT, 0L);
+        if (at <= 0L) return "never";
+        String result = prefs.getString(PREF_LAST_PACK_RESULT, "");
+        String label = "checked";
+        if ("updated".equals(result)) label = "updated";
+        else if ("up-to-date".equals(result)) label = "up to date";
+        else if ("update-available".equals(result)) label = "update available";
+        else if ("failed".equals(result)) label = "failed";
+        String text = formatWhen(at) + " · " + label;
+        String error = prefs.getString(PREF_LAST_PACK_ERROR, "");
+        if (error != null && !error.isEmpty()) {
+            text += "\n  " + error;
+        }
+        return text;
+    }
+
+    private static String describePack(JSONObject manifest) {
+        if (manifest == null) return "none";
+        String version = manifest.optString("version", "unknown");
+        String session = manifest.isNull("latestSession")
+                ? "" : manifest.optString("latestSession", "");
+        String generated = manifest.optString("generatedAt", "");
+        StringBuilder text = new StringBuilder("pack ").append(version);
+        if (!session.isEmpty()) {
+            text.append(" · data ").append(session);
+        } else if (!generated.isEmpty()) {
+            text.append(" · generated ").append(
+                    generated.substring(0, Math.min(10, generated.length())));
+        }
+        return text.toString();
+    }
+
+    private static String describeRemote(PackUpdater.UpdateInfo info) {
+        StringBuilder text = new StringBuilder("pack ")
+                .append(info.version.isEmpty() ? "unknown" : info.version);
+        if (!info.latestSession.isEmpty()) {
+            text.append(" · data ").append(info.latestSession);
+        }
+        if (!info.generatedAt.isEmpty()) {
+            text.append(" · generated ").append(
+                    info.generatedAt.substring(0,
+                            Math.min(10, info.generatedAt.length())));
+        }
+        return text.toString();
+    }
+
+    private void showUpdateAvailable(
+            final PackUpdater.UpdateInfo info,
+            JSONObject installed
+    ) {
+        new AlertDialog.Builder(this)
+                .setTitle("Data pack update available")
+                .setMessage("Installed: " + describePack(installed)
+                        + "\nAvailable: " + describeRemote(info)
+                        + "\n\nThe app keeps the current pack until the new one "
+                        + "is downloaded, verified and installed.")
+                .setPositiveButton("Update now", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        startPackUpdate(info.url);
+                    }
+                })
+                .setNegativeButton("Later", null)
+                .show();
+    }
+
+    private void showUpToDate(PackUpdater.UpdateInfo info, JSONObject installed) {
+        new AlertDialog.Builder(this)
+                .setTitle("Data pack is up to date")
+                .setMessage("Installed: " + describePack(installed)
+                        + "\nPublished: " + describeRemote(info)
+                        + "\n\nLast check: " + lastPackCheckText())
+                .setPositiveButton("Close", null)
+                .setNeutralButton("Enter pack URL",
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                showUpdateDialog();
+                            }
+                        })
+                .show();
+    }
+
+    private void showCheckFailure(String message) {
+        new AlertDialog.Builder(this)
+                .setTitle("Update check failed")
+                .setMessage(message
+                        + "\n\nThe current data pack is unchanged and the app "
+                        + "keeps working offline.")
+                .setPositiveButton("Close", null)
+                .setNeutralButton("Retry", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        checkForUpdates();
+                    }
+                })
+                .setNegativeButton("Enter pack URL",
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                showUpdateDialog();
+                            }
+                        })
+                .show();
+    }
+
+    private void showUpdateFailure(String message, final String retryUrl) {
+        new AlertDialog.Builder(this)
+                .setTitle("Data pack update failed")
+                .setMessage(message
+                        + "\n\nThe current data pack is unchanged.")
+                .setPositiveButton("Close", null)
+                .setNeutralButton("Retry", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        startPackUpdate(retryUrl);
+                    }
+                })
+                .show();
+    }
+
     // ---------------------------------------------------------------- menu
 
     @Override
@@ -337,13 +644,29 @@ public class MainActivity extends Activity {
             text.append("\nPack size: ").append(String.format(Locale.US, "%.1f MB",
                     bytes / 1024d / 1024d));
         }
+        text.append("\n\nLast check: ").append(lastPackCheckText());
         text.append("\n\nThis pack is a snapshot. The Live market page reads "
                 + "ShareSansar when the phone is online. Intraday charts and "
                 + "backtesting still need the desktop app.");
         new AlertDialog.Builder(this)
                 .setTitle("Data pack")
                 .setMessage(text.toString())
-                .setPositiveButton("Close", null)
+                .setPositiveButton(packUpdateRunning
+                                ? "Update in progress…" : "Check for updates",
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (!packUpdateRunning) checkForUpdates();
+                            }
+                        })
+                .setNeutralButton("Enter pack URL",
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                showUpdateDialog();
+                            }
+                        })
+                .setNegativeButton("Close", null)
                 .show();
     }
 
@@ -386,32 +709,20 @@ public class MainActivity extends Activity {
      * a refreshed pack look identical to the installed one.
      */
     private static boolean isNewerPack(PackUpdater.UpdateInfo info, JSONObject installed) {
-        String installedVersion = installed == null ? "" : installed.optString("version", "");
-        String installedBuild = installed == null ? "" : installed.optString("build", "");
-        String installedSession = installed == null ? "" : installed.optString("latestSession", "");
-        String installedGenerated = installed == null ? "" : installed.optString("generatedAt", "");
-        if (!info.latestSession.isEmpty()
-                && !info.latestSession.equals(installedSession)) {
-            return installedSession.isEmpty()
-                    || info.latestSession.compareTo(installedSession) > 0;
-        }
-        if (!info.generatedAt.isEmpty()
-                && !info.generatedAt.equals(installedGenerated)) {
-            return installedGenerated.isEmpty()
-                    || info.generatedAt.compareTo(installedGenerated) > 0;
-        }
-        if (!info.version.isEmpty() && !info.version.equals(installedVersion)) {
-            return true;
-        }
-        return !info.build.isEmpty() && !info.build.equals(installedBuild);
+        return PackUpdatePolicy.isNewer(
+                info.version,
+                info.latestSession,
+                info.generatedAt,
+                installed == null ? "" : installed.optString("version", ""),
+                installed == null ? "" : installed.optString("latestSession", ""),
+                installed == null ? "" : installed.optString("generatedAt", ""));
     }
 
     /**
      * Automatic data update: one small manifest request shortly after launch
      * and every six hours while the app stays open. A newer pack is downloaded,
-     * hash-verified, installed and the web view reloaded with no dialog. Any
-     * failure is logged and ignored, so the bundled pack keeps working and the
-     * client never has to do anything.
+     * hash-verified and installed with visible progress. A failure is recorded
+     * and surfaced as a toast; the current pack keeps working offline.
      */
     private void autoCheckForPackUpdate() {
         if (packUpdateRunning) return;
@@ -421,22 +732,32 @@ public class MainActivity extends Activity {
                 try {
                     final PackUpdater.UpdateInfo info = resolveFirstManifest();
                     JSONObject manifest = packStore == null ? null : packStore.manifest();
-                    if (!isNewerPack(info, manifest)) return;
-                    String installed = manifest == null
-                            ? "none"
-                            : manifest.optString("latestSession",
-                                    manifest.optString("version", "unknown"));
-                    Log.i(TAG, "data pack update available: " + installed
-                            + " -> " + (info.latestSession.isEmpty()
-                            ? info.version : info.latestSession));
+                    if (!isNewerPack(info, manifest)) {
+                        recordPackCheck("up-to-date", null);
+                        return;
+                    }
+                    Log.i(TAG, "data pack update available: " + describePack(manifest)
+                            + " -> " + describeRemote(info));
+                    recordPackCheck("update-available", null);
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             installPackAutomatically(info.url);
                         }
                     });
-                } catch (Exception error) {
-                    Log.i(TAG, "automatic pack check skipped: " + error.getMessage());
+                } catch (final Exception error) {
+                    final String message = friendlyUpdateError(error);
+                    Log.i(TAG, "automatic pack check skipped: " + message);
+                    recordPackCheck("failed", message);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(MainActivity.this,
+                                    "Data update check failed: " + message
+                                            + " Open ⋮ → Check for data updates to retry.",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
                 }
             }
         }, "nepse-pack-autocheck").start();
@@ -445,34 +766,41 @@ public class MainActivity extends Activity {
     private void installPackAutomatically(final String url) {
         if (packUpdateRunning) return;
         packUpdateRunning = true;
-        Toast.makeText(this, "Updating market data…", Toast.LENGTH_SHORT).show();
+        buildProgressDialog("Updating market data");
+        updateUpdateProgress(null, "Preparing the data pack download", -1, -1);
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
                     File installed = PackUpdater.downloadAndInstall(
-                            MainActivity.this, url, new PackUpdater.Progress() {
-                                @Override
-                                public void update(String message) {
-                                    Log.i(TAG, "pack update: " + message);
-                                }
-                            });
+                            MainActivity.this, url, packProgress());
                     packStore.setDownloadedDir(installed);
+                    recordPackCheck("updated", null);
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             packUpdateRunning = false;
+                            dismissProgress();
                             if (webView != null) webView.reload();
-                            Toast.makeText(MainActivity.this, "Market data updated",
+                            Toast.makeText(MainActivity.this,
+                                    "Market data updated to "
+                                            + describePack(packStore.manifest()),
                                     Toast.LENGTH_LONG).show();
                         }
                     });
                 } catch (final Exception error) {
+                    final String message = friendlyUpdateError(error);
                     Log.e(TAG, "automatic pack update failed", error);
+                    recordPackCheck("failed", message);
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             packUpdateRunning = false;
+                            dismissProgress();
+                            Toast.makeText(MainActivity.this,
+                                    "Data update failed: " + message
+                                            + " The current pack is unchanged.",
+                                    Toast.LENGTH_LONG).show();
                         }
                     });
                 }
@@ -481,10 +809,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Reads the optional packManifestUrl from hosted-config.json. When it is
-     * set, the app resolves the latest pack zip from that manifest and reuses
-     * the existing download, hash-verify and install path. Without it the
-     * manual URL dialog is shown, exactly as before.
+     * Manual check: resolves the manifest, shows installed vs available pack
+     * metadata, and only downloads after the user confirms. Failures offer a
+     * retry and a manual URL fallback.
      */
     private void checkForUpdates() {
         if (packUpdateRunning) {
@@ -494,17 +821,9 @@ public class MainActivity extends Activity {
         }
         final JSONObject installedManifest =
                 packStore == null ? null : packStore.manifest();
-        final String installedLabel = installedManifest == null
-                ? "none"
-                : installedManifest.optString("latestSession",
-                        installedManifest.optString("version", "unknown"));
-        final AlertDialog progress = new AlertDialog.Builder(this)
-                .setTitle("Data pack update")
-                .setMessage("Checking for a newer data pack")
-                .setCancelable(false)
-                .create();
-        progressDialog = progress;
-        progress.show();
+        packUpdateRunning = true;
+        buildProgressDialog("Data pack update");
+        updateUpdateProgress(null, "Checking for a newer data pack", -1, -1);
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -514,37 +833,27 @@ public class MainActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            packUpdateRunning = false;
                             dismissProgress();
                             if (!newer) {
-                                Toast.makeText(MainActivity.this,
-                                        "Data pack is up to date (data " + installedLabel + ")",
-                                        Toast.LENGTH_LONG).show();
+                                recordPackCheck("up-to-date", null);
+                                showUpToDate(info, installedManifest);
                                 return;
                             }
-                            startPackUpdate(info.url);
+                            recordPackCheck("update-available", null);
+                            showUpdateAvailable(info, installedManifest);
                         }
                     });
                 } catch (final Exception error) {
+                    final String message = friendlyUpdateError(error);
                     Log.e(TAG, "pack update check failed", error);
+                    recordPackCheck("failed", message);
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            packUpdateRunning = false;
                             dismissProgress();
-                            new AlertDialog.Builder(MainActivity.this)
-                                    .setTitle("Update check failed")
-                                    .setMessage(error.getMessage() == null
-                                            ? "The pack manifest could not be read."
-                                            : error.getMessage())
-                                    .setPositiveButton("Close", null)
-                                    .setNeutralButton("Enter a pack URL",
-                                            new DialogInterface.OnClickListener() {
-                                                @Override
-                                                public void onClick(DialogInterface dialog,
-                                                                    int which) {
-                                                    showUpdateDialog();
-                                                }
-                                            })
-                                    .show();
+                            showCheckFailure(message);
                         }
                     });
                 }
@@ -581,58 +890,45 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private void startPackUpdate(String url) {
+    private void startPackUpdate(final String url) {
+        if (packUpdateRunning) {
+            Toast.makeText(this, "A data update is already running",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         packUpdateRunning = true;
-        final AlertDialog progress = new AlertDialog.Builder(this)
-                .setTitle("Data pack update")
-                .setMessage("Starting")
-                .setCancelable(false)
-                .create();
-        progressDialog = progress;
-        progress.show();
+        buildProgressDialog("Data pack update");
+        updateUpdateProgress(null, "Preparing the data pack download", -1, -1);
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
                     File installed = PackUpdater.downloadAndInstall(
-                            MainActivity.this, url, new PackUpdater.Progress() {
-                                @Override
-                                public void update(final String message) {
-                                    runOnUiThread(new Runnable() {
-                                        @Override
-                                        public void run() {
-                                            if (progressDialog != null) {
-                                                progressDialog.setMessage(message);
-                                            }
-                                        }
-                                    });
-                                }
-                            });
+                            MainActivity.this, url, packProgress());
                     packStore.setDownloadedDir(installed);
+                    recordPackCheck("updated", null);
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             packUpdateRunning = false;
                             dismissProgress();
-                            webView.reload();
-                            Toast.makeText(MainActivity.this, "Data pack updated",
+                            if (webView != null) webView.reload();
+                            Toast.makeText(MainActivity.this,
+                                    "Data pack updated to "
+                                            + describePack(packStore.manifest()),
                                     Toast.LENGTH_LONG).show();
                         }
                     });
                 } catch (final Exception error) {
+                    final String message = friendlyUpdateError(error);
                     Log.e(TAG, "pack update failed", error);
+                    recordPackCheck("failed", message);
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             packUpdateRunning = false;
                             dismissProgress();
-                            new AlertDialog.Builder(MainActivity.this)
-                                    .setTitle("Update failed")
-                                    .setMessage(error.getMessage() == null
-                                            ? "The data pack could not be installed."
-                                            : error.getMessage())
-                                    .setPositiveButton("Close", null)
-                                    .show();
+                            showUpdateFailure(message, url);
                         }
                     });
                 }
@@ -642,8 +938,12 @@ public class MainActivity extends Activity {
 
     private void dismissProgress() {
         if (progressDialog != null) {
-            progressDialog.dismiss();
+            AlertDialog dialog = progressDialog;
             progressDialog = null;
+            progressStage = null;
+            progressDetail = null;
+            progressBar = null;
+            dialog.dismiss();
         }
     }
 

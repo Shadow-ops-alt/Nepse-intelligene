@@ -1,9 +1,15 @@
 import type { Candle } from "@stock/core";
 import { analyzeCandles, rsi } from "./analysis";
-import { quantProfile, type PatternBias, type SignalRating } from "./quant";
+import {
+  quantProfile,
+  stochastic,
+  type PatternBias,
+  type SignalRating,
+} from "./quant";
 import {
   adx,
   averageAbsoluteMove,
+  ichimoku,
   signalEvents,
   supertrend,
   volumeAnalysis,
@@ -354,6 +360,23 @@ export interface ScreenerRow {
   adx14: number | null;
   /** RSI 14 of the session before the last one. */
   rsiPrev: number | null;
+  /** Last stored session's OHLC, used for pivot levels and cards. */
+  lastOpen: number | null;
+  lastHigh: number | null;
+  lastLow: number | null;
+  previousClose: number | null;
+  /** Previous session's range, used to build pivot levels. */
+  prevHigh: number | null;
+  prevLow: number | null;
+  /** Last close vs the previous close, percent. */
+  changePercent: number | null;
+  /** Slow stochastic (14, 3) on the last session and the one before it. */
+  stochK: number | null;
+  stochD: number | null;
+  stochKPrev: number | null;
+  stochDPrev: number | null;
+  /** Close above both Ichimoku spans, with conversion above base. */
+  ichimokuBullish: boolean | null;
   /** Technical events of the last `signalLookback` sessions, oldest first. */
   events: SignalEvent[];
 }
@@ -406,6 +429,28 @@ export function screenCandles(
   const direction = supertrend(sorted, 10, 3).direction.at(-1) ?? null;
   const vwap = rollingVwap(sorted, 20).at(-1) ?? null;
   const heikin = heikinTrend(sorted, 20);
+  const lastBar = sorted.at(-1);
+  const previousBar = sorted.at(-2);
+  const stoch = stochastic(sorted, 14, 3);
+  const cloud = ichimoku(sorted);
+  // Ichimoku series are unshifted: spanA/spanB[i] is the cloud plotted 26
+  // sessions after i. The cloud visible on the latest session was therefore
+  // computed displacement sessions ago, not at the last index.
+  const cloudAt = sorted.length - 1 - cloud.displacement;
+  const spanA = cloudAt >= 0 ? cloud.spanA[cloudAt] : null;
+  const spanB = cloudAt >= 0 ? cloud.spanB[cloudAt] : null;
+  const cloudBase = cloud.base.at(-1);
+  const cloudConversion = cloud.conversion.at(-1);
+  const ichimokuBullish =
+    lastClose !== null &&
+    spanA != null &&
+    spanB != null &&
+    cloudBase != null &&
+    cloudConversion != null
+      ? lastClose > spanA &&
+        lastClose > spanB &&
+        cloudConversion > cloudBase
+      : null;
 
   return {
     ...analysis,
@@ -472,6 +517,23 @@ export function screenCandles(
     heikinStreak: heikin.streak,
     adx14: roundOrNull(adx(sorted, 14).adx.at(-1)),
     rsiPrev: roundOrNull(rsiSeries.at(-2)),
+    lastOpen: lastBar?.open ?? null,
+    lastHigh: lastBar?.high ?? null,
+    lastLow: lastBar?.low ?? null,
+    previousClose: previousBar?.close ?? null,
+    prevHigh: previousBar?.high ?? null,
+    prevLow: previousBar?.low ?? null,
+    changePercent:
+      lastClose !== null &&
+      previousBar?.close != null &&
+      previousBar.close !== 0
+        ? round(((lastClose - previousBar.close) / previousBar.close) * 100)
+        : null,
+    stochK: roundOrNull(stoch.k.at(-1) ?? null),
+    stochD: roundOrNull(stoch.d.at(-1) ?? null),
+    stochKPrev: roundOrNull(stoch.k.at(-2) ?? null),
+    stochDPrev: roundOrNull(stoch.d.at(-2) ?? null),
+    ichimokuBullish,
     events: signalEvents(sorted, signalLookback),
   };
 }

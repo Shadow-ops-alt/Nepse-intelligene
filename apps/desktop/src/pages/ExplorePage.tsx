@@ -1,15 +1,27 @@
 import { useMemo, useState } from "react";
 import { Badge, Card, Notice } from "../components/ui";
-import { FEATURES, featureGroups, searchFeatures } from "../searchIndex";
+import {
+  FEATURES,
+  featureGroups,
+  isHiddenOnMobile,
+  searchFeatures,
+} from "../searchIndex";
 
 const EXAMPLES = ["SMC", "FVG", "RSI divergence", "W pattern", "VWAP", "alerts", "backup", "MCT"];
 
+const MOBILE_SHELL =
+  typeof window !== "undefined" &&
+  Boolean((window as { __nepseMobileShell?: boolean }).__nepseMobileShell);
+
 export function ExplorePage() {
   const [query, setQuery] = useState("");
-  const entries = useMemo(
-    () => (query.trim() === "" ? FEATURES : searchFeatures(query, 80)),
-    [query],
-  );
+  const entries = useMemo(() => {
+    const found = query.trim() === "" ? FEATURES : searchFeatures(query, 80);
+    // Do not offer links the phone shell hides and redirects to Market.
+    return MOBILE_SHELL
+      ? found.filter((feature) => !isHiddenOnMobile(feature.path))
+      : found;
+  }, [query]);
   const groups = useMemo(() => featureGroups(entries), [entries]);
 
   return (

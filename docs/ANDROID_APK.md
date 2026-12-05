@@ -8,10 +8,10 @@ data.
 
 - Package: `com.nepse.terminal.mobile`
 - Label: NEPSE Terminal
-- Version: 0.5.0 (versionCode 500)
+- Version: 0.9.2 (versionCode 902)
 - Min Android: 8.0 (API 26)
 - Target Android: 15 (API 35)
-- APK: `apps/mobile/release/NEPSE-Terminal-0.5.0-standalone.apk`
+- APK: `apps/mobile/release/NEPSE-Terminal-0.9.2-standalone.apk`
 - Debug-signed with `apps/mobile/debug.keystore` for testing only.
 
 The previous 0.4.0 APK was a thin LAN client that needed the PC API. It is
@@ -46,9 +46,14 @@ The server binds only to `127.0.0.1` and rejects a Host or Origin that is not a
 loopback address. It has no authentication, matching the desktop app's
 single-user model. Do not expose the port; it is not reachable off-device.
 
-The web app still calls relative `/api/...` paths, so no web source changed.
-A small script injected into the served `index.html` hides controls that need
-the PC API and adds the data pack notice to the Data page.
+The web app still calls relative `/api/...` paths. A small shell script is
+injected at the start of `<head>` — before the Vite module — so it can flag the
+phone build before React renders. It hides controls that need the PC API, adds
+the data pack notice, and enables the phone-first dashboard, grouped feature
+tiles, dark card theme and fixed bottom navigation (Home, Market, Signals,
+Screens, Levels, Menu). Technical screens, Signal cards and Key levels are
+computed in the WebView from the pack's screener snapshot, so they work
+offline.
 
 ## 2. Data pack
 
@@ -75,15 +80,15 @@ Options: `--api-url`, `--db`, `--data-dir`, `--out`, `--years`, `--version`,
 The recorded pack for this build:
 
 - Output: `apps/mobile/assets/pack/`
-- Files: 1506 (including `manifest.json`)
-- Size: 71.8 MB uncompressed; the APK compresses it to about 9.9 MB
-- Candle window: 5 years from 2021-11-24
-- Latest session: 2026-11-13
-- Pack hash: `42acda5fdc70436c7498c0fb98b06f419211095c14ad6a5db6d38c7b6a6da879`
-- Contents: 468 companies, 335 quotes, 18 indices, 463 equity candle series
-  (304,336 candles), 17 index series, 332 fundamentals files, 204 corporate
-  action series, 468 derived analysis files, the latest floorsheet day, broker
-  flows, news, IPOs, mutual fund NAVs and the precomputed data-quality report.
+- Files: 1525 (including `manifest.json`)
+- Size: 76.2 MB uncompressed; the release zip is about 9.4 MB
+- Candle window: 5 years from 2021-12-04
+- Latest session: 2026-12-04
+- Pack hash: `b6db1a95be4989796e15ba7708ece73c75f49cc077301c5df91a74d69740bff1`
+- Contents: 476 companies, 377 quotes, 18 indices, 471 equity candle series
+  (308,012 candles), 17 index series, 333 fundamentals files, 204 corporate
+  action series, 476 derived analysis files, the latest floorsheet day, broker
+  flows, news, IPOs, mutual fund NAVs, the precomputed data-quality report, the 262-card Stocks Pro board and the 500-row setup/pattern snapshot.
 
 Pack layout:
 
@@ -245,22 +250,21 @@ https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEP
 If that asset is absent it falls back to the version-pinned name:
 
 ```
-https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-0.9.0-mobile-pack.json
+https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-0.9.2-mobile-pack.json
 ```
 
 The manifest carries `version`, `build`, `latestSession`, `generatedAt` and the
-zip `url`. The app treats the pack as newer when the **data build**, latest
-session, generated timestamp or version differs — not only the version. That
-matters because the generator defaults `version` to the app version; a pack
-regenerated with new sessions used to look identical to the installed one.
-When a newer pack is found, the app downloads the zip and installs it with no
-dialog, then reloads the page.
+zip `url`. The app only moves **forward**: a newer session, a newer generated
+timestamp or a numerically newer version replaces the pack; equal or older
+metadata is ignored. This prevents a newer APK's bundled pack from being
+replaced by an older release pack. When a newer pack is found, the app
+downloads the zip and installs it with no dialog, then reloads the page.
 
 The overflow menu also has **Check for data updates** for a manual check; the
 manual URL dialog defaults to the zip asset:
 
 ```
-https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-0.9.0-mobile-pack.zip
+https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-0.9.2-mobile-pack.zip
 ```
 
 Before installing, every file listed in the archive's `manifest.json` is
@@ -274,14 +278,26 @@ manual check shows the error.
 prebuilt pack from a GitHub release. A desktop refresh does not publish a pack.
 Publishing an update means:
 
-1. Generate the pack from a current local database
-   (`scripts/mobile-pack/generate.ts`). The manifest now includes
-   `build: <version>+<latestSession>`.
-2. Upload the zip and the matching manifest JSON to the release. Use the stable
-   name `NEPSE-Terminal-mobile-pack.json` so installed apps keep finding it
-   after the app version changes.
+1. Run `scripts/mobile-pack/release.sh v0.9.2` with the desktop API running.
+   It generates the pack from the current local database, writes the zip and
+   a release manifest with the download `url` and
+   `build: <version>+<latestSession>`, then uploads the zip, the versioned
+   manifest and the stable `NEPSE-Terminal-mobile-pack.json`.
+2. Use the manual commands instead when needed:
+   `pnpm exec tsx scripts/mobile-pack/generate.ts --api-url http://127.0.0.1:4310 --zip dist/mobile-pack/NEPSE-Terminal-0.9.2-mobile-pack.zip`,
+   then upload the zip and both manifest names.
 3. Keep the versioned `NEPSE-Terminal-<app-version>-mobile-pack.json` as a
    fallback for older installs.
+
+**Every release must carry the pack assets.** The updater reads
+`/releases/latest/download/...`, so publishing a newer release without the pack
+zip and manifest makes both manifest URLs return `404` and silently stops all
+phone data updates. Check before announcing a release:
+
+```bash
+curl -sIL -o /dev/null -w '%{http_code}\n' \
+  https://github.com/Shadow-ops-alt/Nepse-intelligene/releases/latest/download/NEPSE-Terminal-mobile-pack.json
+```
 
 Without a published pack, the phone can only show the snapshot bundled in the
 APK or the last pack it downloaded; no amount of desktop refreshing changes

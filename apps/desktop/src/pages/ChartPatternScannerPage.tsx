@@ -9,7 +9,7 @@ import {
   Notice,
   Spinner,
 } from "../components/ui";
-import type { SetupScanResponse } from "../types";
+import type { CompaniesResponse, SetupScanResponse } from "../types";
 
 interface PatternType {
   id: string;
@@ -53,26 +53,53 @@ export function ChartPatternScannerPage({
   const [side, setSide] = useState<"all" | "buy" | "sell">("all");
   const [status, setStatus] = useState<"all" | "confirmed" | "forming">("all");
   const [minConfidence, setMinConfidence] = useState(0);
-  const [scanDepth, setScanDepth] = useState(200);
+  const [scanDepth, setScanDepth] = useState(300);
+  const [query, setQuery] = useState("");
+  const [recent, setRecent] = useState(20);
   const state = useApi<SetupScanResponse>(
     `/api/setups/scan?limit=${scanDepth}&minConfidence=${minConfidence}&minRiskReward=0&maxSetups=500&perSymbol=4`,
   );
+  const companiesState = useApi<CompaniesResponse>("/api/companies");
+  const companyBySymbol = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const company of companiesState.data?.companies ?? []) {
+      map.set(company.symbol.toUpperCase(), company.name);
+    }
+    return map;
+  }, [companiesState.data]);
   const rows = useMemo(() => {
     const patterns = (state.data?.setups ?? []).filter(
       (setup) => setup.system === "chart-pattern",
     );
-    return patterns.filter((setup) => {
-      const statusOk =
-        status === "all" ||
-        (status === "confirmed" && setup.status === "triggered") ||
-        (status === "forming" && setup.status === "waiting");
-      return (
-        statusOk &&
-        (patternType === "all" || setup.patternType === patternType) &&
-        (side === "all" || setup.side === side)
+    const needle = query.trim().toUpperCase();
+    return patterns
+      .filter((setup) => {
+        const statusOk =
+          status === "all" ||
+          (status === "confirmed" && setup.status === "triggered") ||
+          (status === "forming" && setup.status === "waiting");
+        const info = setup.patternType ? BY_ID.get(setup.patternType) : undefined;
+        return (
+          statusOk &&
+          (patternType === "all" || setup.patternType === patternType) &&
+          (side === "all" || setup.side === side) &&
+          (recent === 0 || setup.sessionsAgo <= recent) &&
+          (needle === "" ||
+            setup.symbol.includes(needle) ||
+            (companyBySymbol.get(setup.symbol.toUpperCase()) ?? "")
+              .toUpperCase()
+              .includes(needle) ||
+            setup.label.toUpperCase().includes(needle) ||
+            (info?.label.toUpperCase().includes(needle) ?? false))
+        );
+      })
+      .sort(
+        (a, b) =>
+          a.sessionsAgo - b.sessionsAgo ||
+          b.confidence - a.confidence ||
+          a.symbol.localeCompare(b.symbol),
       );
-    });
-  }, [state.data, patternType, side, status]);
+  }, [state.data, patternType, side, status, recent, query, companyBySymbol]);
 
   const summary = useMemo(() => {
     const counts = new Map<string, number>();
@@ -111,7 +138,7 @@ export function ChartPatternScannerPage({
     <div className="stack">
       <Card
         title="Chart pattern scanner"
-        subtitle="One best chart pattern per symbol, with neckline, measured move and trade geometry. Patterns are fitted to confirmed pivots; a forming pattern can still fail."
+        subtitle="Search companies by their most recent chart pattern. One best pattern per symbol, fitted to confirmed pivots, with neckline, measured move and trade geometry. A forming pattern can still fail."
         action={
           <div className="row">
             <button
@@ -130,6 +157,28 @@ export function ChartPatternScannerPage({
         }
       >
         <div className="filters">
+          <label>
+            <span>Search company or pattern</span>
+            <input
+              type="search"
+              value={query}
+              placeholder="Symbol, company or pattern"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <label>
+            <span>Formed within</span>
+            <select
+              value={recent}
+              onChange={(event) => setRecent(Number(event.target.value))}
+            >
+              <option value={3}>Last 3 sessions</option>
+              <option value={5}>Last 5 sessions</option>
+              <option value={10}>Last 10 sessions</option>
+              <option value={20}>Last 20 sessions</option>
+              <option value={0}>Any stored pattern</option>
+            </select>
+          </label>
           <label>
             <span>Pattern</span>
             <select value={patternType} onChange={(event) => setPatternType(event.target.value)}>
@@ -157,9 +206,9 @@ export function ChartPatternScannerPage({
                 setStatus(event.target.value as "all" | "confirmed" | "forming")
               }
             >
-              <option value="all">Confirmed and forming</option>
-              <option value="confirmed">Confirmed breakout</option>
-              <option value="forming">Forming (waiting)</option>
+              <option value="all">Both</option>
+              <option value="confirmed">Confirmed</option>
+              <option value="forming">Forming</option>
             </select>
           </label>
           <label>
@@ -209,15 +258,16 @@ export function ChartPatternScannerPage({
               <thead>
                 <tr>
                   <th>Symbol</th>
+                  <th>Formed</th>
                   <th>Pattern</th>
-                  <th>Type</th>
-                  <th>Side</th>
+                  <th className="mobile-hide">Type</th>
+                  <th className="mobile-hide">Side</th>
                   <th>Status</th>
-                  <th className="right">Entry</th>
-                  <th className="right">Stop</th>
-                  <th className="right">Target 1</th>
-                  <th className="right">Target 2</th>
-                  <th className="right">R:R</th>
+                  <th className="right mobile-hide">Entry</th>
+                  <th className="right mobile-hide">Stop</th>
+                  <th className="right mobile-hide">Target 1</th>
+                  <th className="right mobile-hide">Target 2</th>
+                  <th className="right mobile-hide">R:R</th>
                   <th className="right">Confidence</th>
                 </tr>
               </thead>
@@ -235,7 +285,15 @@ export function ChartPatternScannerPage({
                           <strong>{setup.symbol}</strong>
                         </button>
                         <div className="cell-sub muted tiny">
-                          {setup.asOf.slice(0, 10)}
+                          {companyBySymbol.get(setup.symbol.toUpperCase()) ?? ""}
+                        </div>
+                      </td>
+                      <td>
+                        <strong>{setup.timestamp.slice(0, 10)}</strong>
+                        <div className="cell-sub muted tiny">
+                          {setup.sessionsAgo === 0
+                            ? "today"
+                            : `${setup.sessionsAgo} sessions ago`}
                         </div>
                       </td>
                       <td>
@@ -244,8 +302,8 @@ export function ChartPatternScannerPage({
                           {info?.note ?? setup.reasons[0]}
                         </div>
                       </td>
-                      <td className="muted">{info?.category ?? "—"}</td>
-                      <td>
+                      <td className="muted mobile-hide">{info?.category ?? "—"}</td>
+                      <td className="mobile-hide">
                         <Badge tone={setup.side === "buy" ? "good" : "bad"}>
                           {setup.side}
                         </Badge>
@@ -255,11 +313,11 @@ export function ChartPatternScannerPage({
                           {setup.status === "triggered" ? "confirmed" : "forming"}
                         </Badge>
                       </td>
-                      <td className="right">{formatNumber(setup.entry)}</td>
-                      <td className="right">{formatNumber(setup.stop)}</td>
-                      <td className="right">{formatNumber(setup.targets[0])}</td>
-                      <td className="right">{formatNumber(setup.targets[1])}</td>
-                      <td className="right">{setup.riskReward.toFixed(2)}×</td>
+                      <td className="right mobile-hide">{formatNumber(setup.entry)}</td>
+                      <td className="right mobile-hide">{formatNumber(setup.stop)}</td>
+                      <td className="right mobile-hide">{formatNumber(setup.targets[0])}</td>
+                      <td className="right mobile-hide">{formatNumber(setup.targets[1])}</td>
+                      <td className="right mobile-hide">{setup.riskReward.toFixed(2)}×</td>
                       <td className="right">
                         <strong>{setup.confidence}</strong>
                       </td>

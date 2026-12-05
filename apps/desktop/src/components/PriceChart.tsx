@@ -341,6 +341,53 @@ function normalise(candles: Candle[]): Candle[] {
   return [...byDay.values()];
 }
 
+/** Least-squares price line through pivots, used to outline a pattern. */
+function fitPivotLine(
+  points: Array<{ index: number; price: number }>,
+): { slope: number; intercept: number } | null {
+  if (points.length < 2) return null;
+  const meanX =
+    points.reduce((sum, point) => sum + point.index, 0) / points.length;
+  const meanY =
+    points.reduce((sum, point) => sum + point.price, 0) / points.length;
+  let numerator = 0;
+  let denominator = 0;
+  for (const point of points) {
+    const dx = point.index - meanX;
+    numerator += dx * (point.price - meanY);
+    denominator += dx * dx;
+  }
+  if (denominator === 0) return null;
+  const slope = numerator / denominator;
+  return { slope, intercept: meanY - slope * meanX };
+}
+
+/** Quadratic through three pivots, sampled so a rounding base looks curved. */
+function sampleParabola(
+  points: Array<{ index: number; price: number }>,
+  steps = 28,
+): Array<{ index: number; price: number }> {
+  if (points.length < 3) return points;
+  const [first, middle, last] = points as [
+    { index: number; price: number },
+    { index: number; price: number },
+    { index: number; price: number },
+  ];
+  const x0 = first.index;
+  const x1 = middle.index;
+  const x2 = last.index;
+  if (x0 === x1 || x1 === x2 || x0 === x2) return points;
+  const at = (x: number) =>
+    (first.price * (x - x1) * (x - x2)) / ((x0 - x1) * (x0 - x2)) +
+    (middle.price * (x - x0) * (x - x2)) / ((x1 - x0) * (x1 - x2)) +
+    (last.price * (x - x0) * (x - x1)) / ((x2 - x0) * (x2 - x1));
+  const count = Math.max(10, Math.min(60, steps));
+  return Array.from({ length: count + 1 }, (_, index) => {
+    const x = x0 + ((x2 - x0) * index) / count;
+    return { index: x, price: at(x) };
+  });
+}
+
 /** Two/three-letter code drawn on the chart; the full name shows in the legend. */
 function markerCode(label: string): string {
   return label
@@ -627,13 +674,104 @@ export function PriceChart({
       }
     }
     if (analysis.includes("patterns")) {
-      for (const pattern of chartPatterns.slice(-10)) {
+      // Triangles, wedges and broadening formations are defined by two fitted
+      // boundaries; the other patterns are outlined through their pivots.
+      const boundaryTypes = new Set([
+        "ascending-triangle",
+        "descending-triangle",
+        "symmetrical-triangle",
+        "rising-wedge",
+        "falling-wedge",
+        "broadening-triangle",
+      ]);
+      const flagTypes = new Set([
+        "bull-flag",
+        "bear-flag",
+        "bull-pennant",
+        "bear-pennant",
+      ]);
+      for (const pattern of chartPatterns.slice(-1)) {
         const color =
           pattern.bias === "bullish"
             ? palette.up
             : pattern.bias === "bearish"
               ? palette.down
               : palette.pattern;
+        const points = [...pattern.points].sort(
+          (a, b) => a.index - b.index,
+        );
+        if (flagTypes.has(pattern.type) && points.length >= 4) {
+          // Pole, then the two channel edges — not a zigzag across the handle.
+          shapes.push({
+            kind: "line",
+            fromIndex: points[0]!.index,
+            fromPrice: points[0]!.price,
+            toIndex: points[1]!.index,
+            toPrice: points[1]!.price,
+            extend: false,
+            dashed: false,
+            width: 2,
+            color,
+          });
+          for (const edge of [points[2]!, points[3]!]) {
+            shapes.push({
+              kind: "line",
+              fromIndex: edge.index,
+              fromPrice: edge.price,
+              toIndex: n - 1,
+              toPrice: edge.price,
+              extend: false,
+              dashed: false,
+              width: 2,
+              color,
+            });
+          }
+        } else if (boundaryTypes.has(pattern.type)) {
+          const highs = points.filter((point) => point.kind === "high");
+          const lows = points.filter((point) => point.kind === "low");
+          for (const fit of [fitPivotLine(highs), fitPivotLine(lows)]) {
+            if (!fit) continue;
+            const from = Math.max(0, pattern.startIndex);
+            const to = n - 1;
+            shapes.push({
+              kind: "line",
+              fromIndex: from,
+              fromPrice: fit.intercept + fit.slope * from,
+              toIndex: to,
+              toPrice: fit.intercept + fit.slope * to,
+              extend: false,
+              dashed: false,
+              width: 2,
+              color,
+            });
+          }
+        } else {
+          // Rounded formations read as a curve, not a V through two rims.
+          const curved =
+            pattern.type === "rounding-top" ||
+            pattern.type === "rounding-bottom" ||
+            pattern.type === "cup-and-handle" ||
+            pattern.type === "inverted-cup-and-handle";
+          const outline =
+            curved && points.length >= 3
+              ? [...sampleParabola(points.slice(0, 3)), ...points.slice(3)]
+              : points;
+          for (let index = 0; index < outline.length - 1; index += 1) {
+            const from = outline[index]!;
+            const to = outline[index + 1]!;
+            shapes.push({
+              kind: "line",
+              fromIndex: from.index,
+              fromPrice: from.price,
+              toIndex: to.index,
+              toPrice: to.price,
+              extend: false,
+              dashed: false,
+              width: 2,
+              color,
+            });
+          }
+        }
         if (pattern.neckline !== undefined) {
           shapes.push({
             kind: "line",
@@ -842,7 +980,7 @@ export function PriceChart({
       }
     }
     if (analysis.includes("patterns")) {
-      for (const pattern of chartPatterns.slice(-10)) {
+      for (const pattern of chartPatterns.slice(-1)) {
         list.push({
           time: dates[pattern.endIndex] as Time,
           position: pattern.bias === "bearish" ? "aboveBar" : "belowBar",

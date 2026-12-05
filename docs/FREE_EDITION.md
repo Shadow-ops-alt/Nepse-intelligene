@@ -293,8 +293,9 @@ NEPSE_AUTO_REFRESH=1
 NEPSE_AUTO_REFRESH_INTERVAL_MINUTES=360
 # Delay before the first check after startup, in milliseconds (default 8000).
 NEPSE_AUTO_REFRESH_INITIAL_DELAY_MS=8000
-# Include the slow profile and fundamentals pass (default off).
-NEPSE_AUTO_DETAILS=0
+# Slow profile/fundamentals/events pass: unset = first check only while
+# company-events.csv is missing; 1 = every check; 0 = never.
+# NEPSE_AUTO_DETAILS=
 ```
 
 Licensed Edition:

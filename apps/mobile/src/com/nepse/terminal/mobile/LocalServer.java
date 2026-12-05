@@ -301,6 +301,14 @@ public final class LocalServer {
             sendPack(out, "api/screener.json");
             return;
         }
+        if (path.equals("/api/stocks-pro")) {
+            sendPack(out, "api/stocks-pro.json");
+            return;
+        }
+        if (path.equals("/api/setups/scan")) {
+            sendPack(out, "api/setups-scan.json");
+            return;
+        }
         if (path.equals("/api/signals")) {
             sendPack(out, "api/signals.json");
             return;
@@ -874,13 +882,18 @@ public final class LocalServer {
     }
 
     private static String injectMobileShell(String html) {
-        String head = "<link rel=\"stylesheet\" href=\"/mobile/mobile.css?v=0.7.0\">"
-                + "<script defer src=\"/mobile/mobile.js?v=0.7.0\"></script>";
-        int index = html.indexOf("</head>");
-        if (index >= 0) {
-            return html.substring(0, index) + head + html.substring(index);
+        // The script must precede the app's module in document order: defer
+        // scripts run in order, and React reads __nepseMobileShell while its
+        // module is evaluated. Inserting at </head> would put it after Vite's
+        // bundle and the phone would render the desktop shell.
+        String shell = "<link rel=\"stylesheet\" href=\"/mobile/mobile.css?v=0.9.2\">"
+                + "<script defer src=\"/mobile/mobile.js?v=0.9.2\"></script>";
+        int head = html.indexOf("<head>");
+        if (head >= 0) {
+            int at = head + "<head>".length();
+            return html.substring(0, at) + shell + html.substring(at);
         }
-        return head + html;
+        return shell + html;
     }
 
     private static String mimeOf(String asset, String path) {

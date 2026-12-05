@@ -42,21 +42,8 @@ import { mean, sectorKey, sumOrNull } from "../market/sectors";
 // Page-local response shapes
 // ---------------------------------------------------------------------------
 
-/**
- * Screener fields added by the backend contract (item 4). They are optional
- * here so an API that has not been updated yet degrades to an explained empty
- * state instead of crashing.
- */
-interface WeeklyScreenerRow extends ScreenerRow {
-  return1W?: number | null;
-  return2W?: number | null;
-  avgVolume20?: number | null;
-  volume3d?: number | null;
-  volume3dRatio?: number | null;
-  volume5d?: number | null;
-  turnover5d?: number | null;
-  avgAbsMove20?: number | null;
-}
+/** The shared screener row already carries every weekly field. */
+type WeeklyScreenerRow = ScreenerRow;
 
 interface WeeklyScreenerResponse {
   providerId: string;

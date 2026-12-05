@@ -266,15 +266,19 @@ async function main() {
     `JSON.stringify([...new Set(performance.getEntriesByType('resource')
       .map(entry => { try { return new URL(entry.name).origin; } catch (e) { return entry.name; } }))])`);
   check("all resources are same-origin", !origins.includes("4310"), origins);
+  check("app opens on the phone dashboard", shellInfo.title === "Dashboard",
+    shellInfo.title);
 
+  await app.evaluate("location.hash = '#/market'");
+  await sleep(1500);
   const marketText = await app.bodyText();
   check("market overview renders pack data",
     marketText.includes("Market overview") &&
     !marketText.includes("Could not load") &&
     marketText.length > 500,
     `${marketText.length} chars`);
-  check("Market shows the 2026-11-24 session",
-    marketText.includes("2026-11-24"), "session date missing");
+  check("Market shows the 2026-11-27 session",
+    marketText.includes("2026-11-27"), "session date missing");
   check("Market shows no unverified/unofficial labels",
     !/unverified|unofficial/i.test(marketText), "label text found");
   await app.screenshot("01-market-standalone.png");

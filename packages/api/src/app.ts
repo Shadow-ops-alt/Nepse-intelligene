@@ -64,6 +64,7 @@ import {
   type SignalDeskResult,
 } from "./signalDesk";
 import { computeSetupScan, type SetupScanResult } from "./setups";
+import { buildStocksPro } from "./stocksPro";
 
 export interface ApiConfig {
   dbPath: string;
@@ -2835,6 +2836,38 @@ export function createApiServer(config: ApiConfig): ApiHandle {
           return;
         }
 
+        if (request.method === "GET" && url.pathname === "/api/stocks-pro") {
+          const namespace = url.searchParams.get("provider") ?? providerId;
+          const { result, screener } = await signalDeskData(namespace, {
+            limit: 300,
+            minTurnover: 500_000,
+            includeStale: false,
+            // The board needs the ranked rows and setup geometry, not the
+            // expensive per-symbol expectancy table.
+            expectancyLimit: 0,
+            minObservations: 120,
+          });
+          const screenBySymbol = new Map(
+            screener.entries.map((entry) => [entry.row.symbol, entry.row]),
+          );
+          const companyBySymbol = new Map(
+            store
+              .getCompanies(namespace)
+              .map((company) => [company.symbol, company]),
+          );
+          sendJson(response, 200, {
+            providerId: namespace,
+            ...buildStocksPro(
+              result.rows,
+              screenBySymbol,
+              companyBySymbol,
+              result.latestSession,
+              result.scanned,
+            ),
+          });
+          return;
+        }
+
         if (request.method === "GET" && url.pathname === "/api/setups") {
           const symbol = (url.searchParams.get("symbol") ?? "").trim().toUpperCase();
           if (!symbol) {
@@ -3226,11 +3259,15 @@ export function createApiServer(config: ApiConfig): ApiHandle {
             return;
           }
           const body = await readBody(request);
+          // An omitted `details` must fall through to the first-run bootstrap
+          // and NEPSE_AUTO_DETAILS; only an explicit boolean overrides it.
+          const details =
+            typeof body.details === "boolean" ? body.details : undefined;
           // Start the run and return immediately; the UI polls the status.
           void autoRefresh
             .runNow("manual", {
               force: body.force === true,
-              details: body.details === true,
+              ...(details !== undefined ? { details } : {}),
             })
             .catch(() => {
               // The failure is recorded in the status object.

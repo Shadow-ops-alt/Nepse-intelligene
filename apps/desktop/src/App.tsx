@@ -10,7 +10,11 @@ import {
 import { useApi, useRefreshStatus } from "./hooks";
 import { api } from "./api";
 import type { CompaniesResponse, Meta } from "./types";
-import { DataStateBadge, Spinner } from "./components/ui";
+import {
+  DataStateBadge,
+  formatTimestamp,
+  Spinner,
+} from "./components/ui";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { ThemeToggle } from "./components/ThemeToggle";
@@ -18,7 +22,6 @@ import { Icon } from "./components/icons";
 import { useTheme } from "./theme";
 import {
   describeAge,
-  formatCheckTime,
   nptDate,
   readFlag,
   refreshPhaseLabel,
@@ -50,17 +53,34 @@ import { LearnPage } from "./pages/LearnPage";
 import { SignalDeskPage } from "./pages/SignalDeskPage";
 import { SetupScannerPage } from "./pages/SetupScannerPage";
 import { ChartPatternScannerPage } from "./pages/ChartPatternScannerPage";
+import { TechnicalScreensPage } from "./pages/TechnicalScreensPage";
+import { KeyLevelsPage } from "./pages/KeyLevelsPage";
+import { StocksProPage } from "./pages/StocksProPage";
+import { RrgPage } from "./pages/RrgPage";
+import { SectorRotationPage } from "./pages/SectorRotationPage";
+import { MobileHomePage } from "./pages/MobileHomePage";
+import { MobileNav } from "./components/MobileNav";
 import { ExplorePage } from "./pages/ExplorePage";
 import { useAlerts } from "./alerts";
+import { isHiddenOnMobile } from "./searchIndex";
+
+/** True inside the Android WebView shell; mobile.js sets the flag before React. */
+const MOBILE_SHELL =
+  typeof window !== "undefined" &&
+  Boolean((window as { __nepseMobileShell?: boolean }).__nepseMobileShell);
+
+function defaultRoute(): string {
+  return MOBILE_SHELL ? "/mobile" : "/market";
+}
 
 function useHashRoute(): string {
   const [hash, setHash] = useState(
-    () => window.location.hash.replace(/^#/, "") || "/market",
+    () => window.location.hash.replace(/^#/, "") || defaultRoute(),
   );
 
   useEffect(() => {
     const onChange = () => {
-      setHash(window.location.hash.replace(/^#/, "") || "/market");
+      setHash(window.location.hash.replace(/^#/, "") || defaultRoute());
     };
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
@@ -80,9 +100,20 @@ interface NavItem {
   crumb: string;
   icon: (props: { className?: string }) => ReactElement;
   key: string;
+  /** Kept in the route registry but hidden from the desktop sidebar. */
+  mobileOnly?: boolean;
 }
 
 const RESEARCH: NavItem[] = [
+  {
+    path: "/mobile",
+    label: "Home",
+    title: "Dashboard",
+    crumb: "A phone-first view of markets, signals, screens and key levels",
+    icon: Icon.Logo,
+    key: "",
+    mobileOnly: true,
+  },
   {
     path: "/market",
     label: "Market",
@@ -137,6 +168,46 @@ const RESEARCH: NavItem[] = [
     title: "Chart pattern scanner",
     crumb: "W, M, head and shoulders, triangles, wedges, flags and cups across the liquid universe",
     icon: Icon.Candles,
+    key: "",
+  },
+  {
+    path: "/stocks-pro",
+    label: "Stocks Pro",
+    title: "Stocks Pro",
+    crumb: "Full signal board: sector leadership, company leaders, setups and levels across the liquid market",
+    icon: Icon.Alert,
+    key: "",
+  },
+  {
+    path: "/screens",
+    label: "Screens",
+    title: "Technical screens",
+    crumb: "Fifteen daily rule-based screens — trend, momentum, combo and candle patterns",
+    icon: Icon.Screener,
+    key: "",
+  },
+  {
+    path: "/key-levels",
+    label: "Key levels",
+    title: "Key level breakout",
+    crumb: "Resistance breakouts and support breakdowns from prior-session pivot levels",
+    icon: Icon.ArrowUp,
+    key: "",
+  },
+  {
+    path: "/rrg",
+    label: "RRG Studio",
+    title: "RRG Studio",
+    crumb: "Relative rotation graph: sectors and stocks against NEPSE, with trails and quadrant migration",
+    icon: Icon.Sigma,
+    key: "",
+  },
+  {
+    path: "/sector-rotation",
+    label: "Sector rotation",
+    title: "Sector rotation",
+    crumb: "Sector strength, relative strength, momentum and rotation rankings",
+    icon: Icon.Companies,
     key: "",
   },
   {
@@ -394,7 +465,11 @@ export function App() {
 
   const pages = useMemo<PaletteCommand[]>(
     () =>
-      ALL_NAV.map((item) => ({
+      ALL_NAV.filter(
+        (item) =>
+          (!item.mobileOnly || MOBILE_SHELL) &&
+          (!MOBILE_SHELL || !isHiddenOnMobile(item.path)),
+      ).map((item) => ({
         id: item.path,
         label: item.title,
         hint: item.crumb,
@@ -442,10 +517,17 @@ export function App() {
     ],
   );
 
+  const marketNav =
+    ALL_NAV.find((item) => item.path === "/market") ?? RESEARCH[0]!;
+  const pagePath = page === "signals" ? "/stocks-pro" : `/${page}`;
   const current =
     page === "company"
       ? null
-      : (ALL_NAV.find((item) => item.path === `/${page}`) ?? RESEARCH[0]!);
+      : (ALL_NAV.find(
+          (item) =>
+            item.path === pagePath &&
+            (!item.mobileOnly || MOBILE_SHELL),
+        ) ?? marketNav);
 
   const lastSession = nptDate(meta?.dataState.lastAsOf);
   const ageDays = sessionAgeDays(meta?.dataState.lastAsOf);
@@ -472,6 +554,8 @@ export function App() {
     content = <CompanyPage symbol={symbol} onOpenSymbol={openSymbol} />;
   } else if (page === "companies") {
     content = <CompaniesPage onOpenSymbol={openSymbol} />;
+  } else if (page === "mobile" && MOBILE_SHELL) {
+    content = <MobileHomePage onNavigate={navigate} />;
   } else if (page === "learn") {
     content = <LearnPage initialTab={segments[1]} />;
   } else if (page === "signal-desk") {
@@ -485,10 +569,30 @@ export function App() {
     );
   } else if (page === "chart-patterns") {
     content = <ChartPatternScannerPage onOpenSymbol={openSymbol} />;
+  } else if (page === "stocks-pro" || page === "signals") {
+    content = <StocksProPage onOpenSymbol={openSymbol} />;
+  } else if (page === "screens") {
+    content = (
+      <TechnicalScreensPage
+        onOpenSymbol={openSymbol}
+        initialScreen={segments[1]}
+      />
+    );
+  } else if (page === "key-levels") {
+    content = <KeyLevelsPage onOpenSymbol={openSymbol} />;
+  } else if (page === "rrg") {
+    content = <RrgPage onOpenSymbol={openSymbol} />;
+  } else if (page === "sector-rotation") {
+    content = <SectorRotationPage />;
   } else if (page === "explore") {
     content = <ExplorePage />;
   } else if (page === "screener") {
-    content = <ScreenerPage onOpenSymbol={openSymbol} />;
+    content = (
+      <ScreenerPage
+        onOpenSymbol={openSymbol}
+        initialPreset={segments[1]}
+      />
+    );
   } else if (page === "portfolio") {
     content = <PortfolioPage onOpenSymbol={openSymbol} />;
   } else if (page === "watchlist") {
@@ -528,7 +632,9 @@ export function App() {
   }
 
   const renderNav = (items: NavItem[]) =>
-    items.map((item) => {
+    items
+      .filter((item) => !item.mobileOnly || MOBILE_SHELL)
+      .map((item) => {
       const active =
         route === item.path ||
         route.startsWith(`${item.path}/`) ||
@@ -740,7 +846,7 @@ export function App() {
                 <strong>Automatic update failed.</strong>{" "}
                 {refreshError ?? refresh?.lastError}
                 {refresh?.nextCheckAt && (
-                  <> Next retry at {formatCheckTime(refresh.nextCheckAt)}.</>
+                  <> Next retry at {formatTimestamp(refresh.nextCheckAt)}.</>
                 )}
               </div>
               <button
@@ -770,7 +876,11 @@ export function App() {
                 <div className="banner-body">
                   <strong>The local archive is {describeAge(ageDays)}.</strong>{" "}
                   {refresh.enabled
-                    ? `Automatic updates are on; the next check is at ${formatCheckTime(refresh.nextCheckAt)}.`
+                    ? `Automatic updates are on; the next check is at ${
+                        refresh.nextCheckAt
+                          ? formatTimestamp(refresh.nextCheckAt)
+                          : "soon"
+                      }.`
                     : meta?.edition === "free"
                       ? "Automatic updates are off. Open the Data page to refresh."
                       : "Automatic updates run in the Free Edition. Open the Data page for manual options."}
@@ -796,6 +906,14 @@ export function App() {
           <ErrorBoundary key={route}>{content}</ErrorBoundary>
         </div>
       </main>
+
+      {MOBILE_SHELL && (
+        <MobileNav
+          route={route}
+          onNavigate={navigate}
+          onMenu={() => setDrawerOpen(true)}
+        />
+      )}
 
       <footer className="statusbar" aria-label="Status">
         <span className="status-item">

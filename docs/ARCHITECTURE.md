@@ -280,7 +280,8 @@ preserved.
 Configuration: `NEPSE_AUTO_REFRESH` (`0` disables),
 `NEPSE_AUTO_REFRESH_INTERVAL_MINUTES` (default 360, minimum 15),
 `NEPSE_AUTO_REFRESH_INITIAL_DELAY_MS` (default 8000), and `NEPSE_AUTO_DETAILS`
-(`1` includes the slow pass, default off).
+(unset runs the slow pass on the first check only while `company-events.csv`
+is missing or header-only; `1` includes it every check; `0` disables it).
 
 State endpoints:
 

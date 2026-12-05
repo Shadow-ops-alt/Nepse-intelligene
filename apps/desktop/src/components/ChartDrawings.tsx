@@ -62,6 +62,22 @@ export interface AutoShape {
   toPrice?: number;
   extend?: boolean;
   dashed?: boolean;
+  /** Stroke width in CSS pixels; defaults to 1.5. */
+  width?: number;
+}
+
+/**
+ * lightweight-charts only maps integer logical indices; a fractional index
+ * returns 0. Interpolate between the two neighbouring bars instead.
+ */
+function indexToCoordinate(chart: IChartApi, index: number): number | null {
+  const base = Math.floor(index);
+  const frac = index - base;
+  const left = chart.timeScale().logicalToCoordinate(base as never);
+  if (left === null) return null;
+  if (frac === 0) return left;
+  const right = chart.timeScale().logicalToCoordinate((base + 1) as never);
+  return right === null ? left : left + (right - left) * frac;
 }
 
 /** Fixed clicks per tool. 0 means variable length (polyline / brush). */
@@ -327,7 +343,7 @@ export function ChartDrawings({
   const toPx = useCallback(
     (point: AnchorPoint): Px | null => {
       if (!chart || !series) return null;
-      const x = chart.timeScale().logicalToCoordinate(toLogical(point) as never);
+      const x = indexToCoordinate(chart, toLogical(point));
       const y = series.priceToCoordinate(point.price);
       if (x === null || y === null) return null;
       return { x, y };
@@ -402,7 +418,7 @@ export function ChartDrawings({
     ctx.font = "11px Inter, ui-sans-serif, system-ui, sans-serif";
     ctx.lineWidth = 1.5;
 
-    const xAt = (index: number) => chart.timeScale().logicalToCoordinate(index as never);
+    const xAt = (index: number) => indexToCoordinate(chart, index);
     const yAt = (price: number) => series.priceToCoordinate(price);
 
     // Auto analysis shapes first (underneath user drawings).
@@ -436,12 +452,14 @@ export function ChartDrawings({
         let [p1, p2]: [Px, Px] = [a, { x: bx, y: by }];
         if (shape.extend) [p1, p2] = [a, extendLine(a, { x: bx, y: by }, paneWidth, paneHeight, false)[1]];
         ctx.strokeStyle = shape.color;
+        ctx.lineWidth = shape.width ?? 1.5;
         ctx.setLineDash(shape.dashed ? [6, 4] : []);
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
         ctx.stroke();
         ctx.setLineDash([]);
+        ctx.lineWidth = 1.5;
         if (shape.label) {
           ctx.fillStyle = shape.color;
           ctx.fillText(shape.label, bx + 4, by - 4);

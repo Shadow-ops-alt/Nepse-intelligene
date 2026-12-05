@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import type { MarketDataProvider, RuntimePolicy } from "@stock/core";
 import type { PersonalStore } from "@stock/store";
@@ -22,6 +28,17 @@ import { isStale, marketCheckDelay } from "./marketSchedule";
 
 export type AutoRefreshPhase = RefreshPhase | "idle" | "done" | "error";
 
+/** A finished run is a full success or a success with failed sub-sources. */
+export type RefreshOutcome = "success" | "partial";
+
+/** One step of the refresh pipeline, timed so the UI can show a timeline. */
+export interface RefreshPhaseTiming {
+  phase: RefreshPhase;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+}
+
 export interface RefreshSummary {
   startedAt: string;
   finishedAt: string;
@@ -41,6 +58,18 @@ export interface RefreshSummary {
   cached: boolean;
   /** Clear "using cached data" sentence when the remote could not be checked. */
   cacheNote: string | null;
+  /** "partial" means prices were imported but at least one source failed. */
+  outcome: RefreshOutcome;
+  /** Wall-clock duration of the whole run. */
+  durationMs: number;
+  /** Timed pipeline steps, in execution order. */
+  phases: RefreshPhaseTiming[];
+  /** Whether this run was asked to fetch profiles and fundamentals. */
+  detailsIncluded: boolean;
+  /** Whether the slower profile/fundamentals import also completed. */
+  detailsSynced: boolean;
+  /** First few warning sentences, capped so the status file stays small. */
+  warningMessages: string[];
 }
 
 export interface RefreshStatus {
@@ -62,6 +91,28 @@ export interface RefreshStatus {
   detailsEnabled: boolean;
   lastProgress: string | null;
   lastResult: RefreshSummary | null;
+  /** Outcome of the most recent attempt; null before the first run. */
+  lastOutcome: RefreshOutcome | "failed" | null;
+  /** When the most recent attempt started. */
+  lastAttemptAt: string | null;
+  /** When the most recent attempt failed. */
+  lastFailureAt: string | null;
+  /** When archive + bulk data became visible in the store during the last run. */
+  firstImportAt: string | null;
+  /** When the current phase started; null while idle. */
+  phaseStartedAt: string | null;
+  /** Last time the pipeline reported progress. */
+  lastProgressAt: string | null;
+  /** Live phases for the current (or most recent) run. */
+  phases: RefreshPhaseTiming[];
+  /** Elapsed time of the running attempt, or duration of the last run. */
+  elapsedMs: number | null;
+  /** True when a running phase has not reported progress for ten minutes. */
+  stalled: boolean;
+  /** Why the next check is scheduled. */
+  nextCheckKind: "scheduled" | "retry" | "off";
+  /** Backoff in minutes when the next check is a retry. */
+  retryDelayMinutes: number | null;
 }
 
 export interface AutoRefreshOptions {
@@ -110,6 +161,10 @@ interface PersistedRefresh {
   commit?: string | null;
   latestSession?: string | null;
   lastResult?: RefreshSummary | null;
+  lastOutcome?: RefreshOutcome | "failed" | null;
+  lastAttemptAt?: string | null;
+  lastFailureAt?: string | null;
+  firstImportAt?: string | null;
 }
 
 const STATUS_FILE = "auto-refresh.json";
@@ -144,6 +199,9 @@ function friendlyError(error: unknown): string {
   if (/http 429|rate limit|too many requests/.test(lower)) {
     return "the public update server is rate limiting requests. The app will retry automatically later.";
   }
+  if (/http 404/.test(lower)) {
+    return "the public archive address was not found (HTTP 404). The source may have moved; the app will retry later.";
+  }
   if (/http 403/.test(lower)) {
     return "the public update server refused the request (HTTP 403). The app will retry later.";
   }
@@ -152,6 +210,21 @@ function friendlyError(error: unknown): string {
   }
   if (/timed? ?out|timeout|aborted/.test(lower)) {
     return "the update timed out. The app will retry automatically.";
+  }
+  if (/free-source provider is unavailable|provider is not configured|provider unavailable/.test(lower)) {
+    return "the free-source data provider is not configured. Restart the app in the Free Edition, then try again.";
+  }
+  if (/enospc|no space left/.test(lower)) {
+    return "the disk is full, so the update could not be written. Free some space, then retry.";
+  }
+  if (/eacces|eperm|permission denied|read-only file system|erofs/.test(lower)) {
+    return "the app cannot write to its data folder. Check the folder permissions, then retry.";
+  }
+  if (/git is not installed|spawn git enoent|enoent.*git/.test(lower)) {
+    return "the archive could not be fetched and git is not installed. Check the internet connection, then retry; the app normally uses HTTPS.";
+  }
+  if (/pre-refresh backup failed|backup failed/.test(lower)) {
+    return "the update stopped before importing because the safety backup could not be written. Check free disk space, then retry.";
   }
   return raw;
 }
@@ -162,7 +235,43 @@ function positiveNumber(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
-function summarize(result: PersonalRefreshResult): RefreshSummary {
+/**
+ * Warnings that mean part of the pipeline did not run, as opposed to data
+ * quality notes (a validation issue or a blank index volume) which still
+ * describe a complete import.
+ */
+function isPartialWarning(warning: string): boolean {
+  return (
+    /^Using cached data/i.test(warning) ||
+    /public web datasets unavailable/i.test(warning) ||
+    /public web source request.*failed/i.test(warning) ||
+    /company details unavailable/i.test(warning) ||
+    /company details import failed/i.test(warning) ||
+    /company detail page.*failed/i.test(warning)
+  );
+}
+
+function summarize(
+  result: PersonalRefreshResult,
+  phases: RefreshPhaseTiming[],
+  detailsRequested: boolean,
+): RefreshSummary {
+  const warnings = result.warnings ?? [];
+  const bulkFailures = result.bulk?.failureCount ?? 0;
+  const detailsFailures = result.details?.failures.length ?? 0;
+  const cacheNote =
+    result.archive.cached === true
+      ? (warnings.find((warning) => /^Using cached data/i.test(warning)) ?? null)
+      : null;
+  const partial =
+    bulkFailures > 0 ||
+    result.bulk === null ||
+    detailsFailures > 0 ||
+    cacheNote !== null ||
+    (detailsRequested && result.details === null) ||
+    warnings.some(isPartialWarning);
+  const started = Date.parse(result.startedAt);
+  const finished = Date.parse(result.finishedAt);
   return {
     startedAt: result.startedAt,
     finishedAt: result.finishedAt,
@@ -171,17 +280,55 @@ function summarize(result: PersonalRefreshResult): RefreshSummary {
     candles: result.sync.candleRows,
     quotes: result.sync.quotes,
     latestSession: result.archive.totals.latestSession,
-    bulkFailures: result.bulk?.failureCount ?? 0,
-    detailsFailures: result.details?.failures.length ?? 0,
-    warnings: result.warnings.length,
+    bulkFailures,
+    detailsFailures,
+    warnings: warnings.length,
     backupPath: result.backupPath ?? null,
     quarantinedCandles: result.sync?.quarantinedCandles ?? 0,
     cached: result.archive.cached === true,
-    cacheNote:
-      result.archive.cached === true
-        ? (result.warnings.find((warning) => /^Using cached data/i.test(warning)) ??
-          null)
-        : null,
+    cacheNote,
+    outcome: partial ? "partial" : "success",
+    durationMs:
+      Number.isFinite(started) && Number.isFinite(finished)
+        ? Math.max(0, finished - started)
+        : 0,
+    phases,
+    detailsIncluded: detailsRequested,
+    detailsSynced: result.detailsSync != null,
+    warningMessages: warnings.slice(0, 5).map((warning) =>
+      warning.length > 240 ? `${warning.slice(0, 237)}…` : warning,
+    ),
+  };
+}
+
+/**
+ * Status files written by older builds do not have the newer summary fields.
+ * Fill them in so the Data page can render a persisted run without guards on
+ * every field.
+ */
+function normalizeSummary(
+  summary: RefreshSummary | null | undefined,
+): RefreshSummary | null {
+  if (!summary) return null;
+  const value = summary as Partial<RefreshSummary>;
+  const started = Date.parse(summary.startedAt);
+  const finished = Date.parse(summary.finishedAt);
+  return {
+    ...summary,
+    outcome: value.outcome ?? "success",
+    durationMs:
+      value.durationMs ??
+      (Number.isFinite(started) && Number.isFinite(finished)
+        ? Math.max(0, finished - started)
+        : 0),
+    phases: value.phases ?? [],
+    detailsIncluded: value.detailsIncluded ?? false,
+    detailsSynced: value.detailsSynced ?? false,
+    warningMessages: value.warningMessages ?? [],
+    backupPath: value.backupPath ?? null,
+    quarantinedCandles: value.quarantinedCandles ?? 0,
+    cached: value.cached ?? false,
+    cacheNote: value.cacheNote ?? null,
   };
 }
 
@@ -203,8 +350,30 @@ export function createAutoRefresh(
     options.initialDelayMs ??
       positiveNumber(env.NEPSE_AUTO_REFRESH_INITIAL_DELAY_MS, 8_000),
   );
-  const detailsEnabled =
-    options.details ?? env.NEPSE_AUTO_DETAILS === "1";
+  const detailsOverride =
+    options.details ??
+    (env.NEPSE_AUTO_DETAILS === "1"
+      ? true
+      : env.NEPSE_AUTO_DETAILS === "0"
+        ? false
+        : undefined);
+
+  /**
+   * The first check fetches the slow per-company events pass when it has never
+   * produced data, so a new install fills the Events/Company pages without the
+   * client pressing anything. Afterwards routine checks skip it; a manual run
+   * or NEPSE_AUTO_DETAILS=1/0 still decides explicitly. The details pass writes
+   * a header even when every page fails, so a header-only file counts as
+   * missing and the next run retries.
+   */
+  const detailsBootstrapNeeded = (): boolean => {
+    if (detailsOverride !== undefined) return detailsOverride;
+    try {
+      return statSync(join(options.dataDir, "company-events.csv")).size <= 128;
+    } catch {
+      return true;
+    }
+  };
   const scheduleMode = options.scheduleMode ?? "interval";
   const runRefresh = options.runRefresh ?? runPersonalRefresh;
 
@@ -224,6 +393,10 @@ export function createAutoRefresh(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let nextCheckAt: string | null = null;
   let lastProgress: string | null = null;
+  // Phase timing for the current (or most recently finished) run. Reset at
+  // the start of every run so a retry never inherits the failed run's steps.
+  let phases: RefreshPhaseTiming[] = [];
+  let activePhase: RefreshPhaseTiming | null = null;
   const state = {
     phase: "idle" as AutoRefreshPhase,
     reason: null as string | null,
@@ -234,7 +407,13 @@ export function createAutoRefresh(
     consecutiveFailures: Math.max(0, persisted.consecutiveFailures ?? 0),
     commit: persisted.commit ?? null,
     latestSession: persisted.latestSession ?? null,
-    lastResult: persisted.lastResult ?? null,
+    lastResult: normalizeSummary(persisted.lastResult),
+    lastOutcome: persisted.lastOutcome ?? null,
+    lastAttemptAt: persisted.lastAttemptAt ?? null,
+    lastFailureAt: persisted.lastFailureAt ?? null,
+    firstImportAt: persisted.firstImportAt ?? null,
+    phaseStartedAt: null as string | null,
+    lastProgressAt: null as string | null,
   };
 
   const persist = (): void => {
@@ -251,6 +430,10 @@ export function createAutoRefresh(
             commit: state.commit,
             latestSession: state.latestSession,
             lastResult: state.lastResult,
+            lastOutcome: state.lastOutcome,
+            lastAttemptAt: state.lastAttemptAt,
+            lastFailureAt: state.lastFailureAt,
+            firstImportAt: state.firstImportAt,
           } satisfies PersistedRefresh,
           null,
           2,
@@ -262,26 +445,6 @@ export function createAutoRefresh(
     }
   };
 
-  const status = (): RefreshStatus => ({
-    enabled: options.enabled,
-    running,
-    phase: state.phase,
-    reason: state.reason,
-    startedAt: state.startedAt,
-    finishedAt: state.finishedAt,
-    lastSuccessAt: state.lastSuccessAt,
-    lastError: state.lastError,
-    nextCheckAt,
-    consecutiveFailures: state.consecutiveFailures,
-    intervalMinutes,
-    scheduleMode,
-    commit: state.commit,
-    latestSession: state.latestSession,
-    detailsEnabled,
-    lastProgress,
-    lastResult: state.lastResult,
-  });
-
   const backoffMs = (): number =>
     Math.min(
       intervalMs,
@@ -290,6 +453,58 @@ export function createAutoRefresh(
         15 * 2 ** Math.min(Math.max(0, state.consecutiveFailures - 1), 5),
       ) * 60_000,
     );
+
+  const status = (): RefreshStatus => {
+    const nowMs = now().getTime();
+    const startedMs = state.startedAt ? Date.parse(state.startedAt) : NaN;
+    const since = state.lastProgressAt ?? state.phaseStartedAt;
+    const sinceMs = since ? Date.parse(since) : NaN;
+    const stalled =
+      running &&
+      Number.isFinite(sinceMs) &&
+      nowMs - sinceMs > 10 * 60_000;
+    return {
+      enabled: options.enabled,
+      running,
+      phase: state.phase,
+      reason: state.reason,
+      startedAt: state.startedAt,
+      finishedAt: state.finishedAt,
+      lastSuccessAt: state.lastSuccessAt,
+      lastError: state.lastError,
+      nextCheckAt,
+      consecutiveFailures: state.consecutiveFailures,
+      intervalMinutes,
+      scheduleMode,
+      commit: state.commit,
+      latestSession: state.latestSession,
+      detailsEnabled: options.enabled && detailsBootstrapNeeded(),
+      lastProgress,
+      lastResult: state.lastResult,
+      lastOutcome: state.lastOutcome,
+      lastAttemptAt: state.lastAttemptAt,
+      lastFailureAt: state.lastFailureAt,
+      firstImportAt: state.firstImportAt,
+      phaseStartedAt: state.phaseStartedAt,
+      lastProgressAt: state.lastProgressAt,
+      phases: [...phases],
+      elapsedMs:
+        running && Number.isFinite(startedMs)
+          ? Math.max(0, nowMs - startedMs)
+          : (state.lastResult?.durationMs ?? null),
+      stalled,
+      nextCheckKind:
+        !options.enabled || !nextCheckAt
+          ? "off"
+          : state.consecutiveFailures > 0
+            ? "retry"
+            : "scheduled",
+      retryDelayMinutes:
+        state.consecutiveFailures > 0
+          ? Math.max(1, Math.round(backoffMs() / 60_000))
+          : null,
+    };
+  };
 
   const schedule = (delayMs: number): void => {
     if (timer) {
@@ -336,8 +551,23 @@ export function createAutoRefresh(
       throw new Error("another import is already running");
     }
     if (!options.provider) {
-      throw new Error("the free-source provider is unavailable");
+      const error = new Error("the free-source provider is unavailable");
+      phases = [];
+      activePhase = null;
+      state.phase = "error";
+      state.finishedAt = now().toISOString();
+      state.lastError = friendlyError(error);
+      state.lastOutcome = "failed";
+      state.lastAttemptAt = state.finishedAt;
+      state.lastFailureAt = state.finishedAt;
+      state.phaseStartedAt = null;
+      state.consecutiveFailures += 1;
+      persist();
+      throw error;
     }
+
+    const detailsRequested =
+      runOptions.details ?? detailsBootstrapNeeded();
 
     running = true;
     state.phase = "checking";
@@ -345,8 +575,62 @@ export function createAutoRefresh(
     state.startedAt = now().toISOString();
     state.finishedAt = null;
     state.lastError = null;
+    state.lastOutcome = null;
+    state.lastAttemptAt = state.startedAt;
+    state.firstImportAt = null;
+    state.phaseStartedAt = null;
+    state.lastProgressAt = null;
     lastProgress = null;
     nextCheckAt = null;
+    phases = [];
+    activePhase = null;
+    let firstImportNotified = false;
+    let firstImportNotifiedBeforeSuccess = false;
+
+    const closeActivePhase = (at: string): void => {
+      if (!activePhase || activePhase.finishedAt) return;
+      activePhase.finishedAt = at;
+      const start = Date.parse(activePhase.startedAt);
+      const end = Date.parse(at);
+      activePhase.durationMs =
+        Number.isFinite(start) && Number.isFinite(end)
+          ? Math.max(0, end - start)
+          : null;
+    };
+    const beginPhase = (phase: RefreshPhase): void => {
+      const at = now().toISOString();
+      closeActivePhase(at);
+      activePhase = {
+        phase,
+        startedAt: at,
+        finishedAt: null,
+        durationMs: null,
+      };
+      phases.push(activePhase);
+      state.phase = phase;
+      state.phaseStartedAt = at;
+    };
+    /**
+     * The archive + bulk import has finished. Caches may now be invalidated
+     * while the slow details pass keeps running; the UI can say that prices
+     * are already visible instead of waiting for the whole run.
+     */
+    const notifyFirstImport = (at: string): void => {
+      if (firstImportNotified) return;
+      firstImportNotified = true;
+      state.firstImportAt = at;
+      try {
+        options.onChanged?.();
+      } catch {
+        // Cache invalidation is best effort; it must never fail the run.
+      }
+    };
+    const finishPhases = (): void => {
+      closeActivePhase(now().toISOString());
+      activePhase = null;
+      state.phaseStartedAt = null;
+    };
+    beginPhase("checking");
 
     try {
       const result = await runRefresh({
@@ -355,31 +639,69 @@ export function createAutoRefresh(
         provider: options.provider,
         policy: options.policy,
         ...(runOptions.force ? { force: true } : {}),
-        includeDetails: runOptions.details ?? detailsEnabled,
+        includeDetails: detailsRequested,
         onPhase: (phase) => {
-          state.phase = phase;
+          beginPhase(phase);
+          // runPersonalRefresh emits "details" immediately after the first
+          // import is safely written, before the slow company pass starts.
+          if (phase === "details") {
+            notifyFirstImport(now().toISOString());
+            firstImportNotifiedBeforeSuccess = true;
+          }
         },
         onProgress: (line) => {
           lastProgress = line;
+          state.lastProgressAt = now().toISOString();
         },
         now: now(),
       });
+      const summary = summarize(result, [...phases], detailsRequested);
+      finishPhases();
       state.phase = "done";
       state.finishedAt = result.finishedAt;
       state.lastSuccessAt = result.finishedAt;
       state.commit = result.commit;
       state.latestSession = result.archive.totals.latestSession;
       state.lastError = null;
-      state.consecutiveFailures = 0;
-      state.lastResult = summarize(result);
+      state.lastFailureAt = null;
+      // A cached archive means the remote check itself failed. Prices were
+      // still imported, but keep backing off and retry sooner than the normal
+      // interval so a recovered connection refreshes the archive promptly.
+      state.consecutiveFailures =
+        summary.cacheNote !== null
+          ? Math.max(1, state.consecutiveFailures + 1)
+          : 0;
+      state.lastResult = summary;
+      state.lastOutcome = summary.outcome;
+      state.lastAttemptAt = state.startedAt;
+      if (!firstImportNotified) notifyFirstImport(result.finishedAt);
+      // The details import writes profiles/fundamentals after the first
+      // cache invalidation, so notify once more when it ran. When the whole
+      // run completed without an observed details phase, the single success
+      // notification above already covers it.
+      if (
+        firstImportNotifiedBeforeSuccess &&
+        detailsRequested &&
+        result.detailsSync
+      ) {
+        try {
+          options.onChanged?.();
+        } catch {
+          // Best effort, as above.
+        }
+      }
       lastProgress = null;
+      state.lastProgressAt = null;
       persist();
-      options.onChanged?.();
       return result;
     } catch (error) {
+      finishPhases();
       state.phase = "error";
       state.finishedAt = now().toISOString();
       state.lastError = friendlyError(error);
+      state.lastOutcome = "failed";
+      state.lastAttemptAt = state.startedAt;
+      state.lastFailureAt = state.finishedAt;
       state.consecutiveFailures += 1;
       persist();
       throw error;

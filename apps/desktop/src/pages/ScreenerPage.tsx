@@ -280,16 +280,25 @@ type SortKey =
 
 export function ScreenerPage({
   onOpenSymbol,
+  initialPreset,
 }: {
   onOpenSymbol: (symbol: string) => void;
+  /** Deep link from a dashboard tile, e.g. /screener/near-high. */
+  initialPreset?: string;
 }) {
   const screenerState = useApi<ScreenerResponse>("/api/screener");
   const companiesState = useApi<CompaniesResponse>("/api/companies");
-  const [preset, setPreset] = useState<Preset>("all");
+  const [preset, setPreset] = useState<Preset>(() => {
+    const match = PRESETS.find((item) => item.value === initialPreset);
+    return match ? match.value : "all";
+  });
   const [search, setSearch] = useState("");
   const [sector, setSector] = useState("all");
   const [instrument, setInstrument] = useState("Equity");
-  const [hideStale, setHideStale] = useState(true);
+  // A few-day-old archive is normal (weekends, holidays, a fresh install).
+  // Hiding every stale row made the whole screen look empty; show them with
+  // their provenance badges and let the client opt into fresh-only.
+  const [hideStale, setHideStale] = useState(false);
   const [activeOnly, setActiveOnly] = useState(true);
   const [minVolume, setMinVolume] = useState("");
   const [capClass, setCapClass] = useState<"all" | CapClass>("all");

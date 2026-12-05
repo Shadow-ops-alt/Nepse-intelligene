@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,19 +36,39 @@ afterEach(() => {
 });
 
 function refreshResult(
-  overrides: { finishedAt?: string; latestSession?: string } = {},
+  overrides: {
+    finishedAt?: string;
+    latestSession?: string;
+    bulkFailureCount?: number;
+    detailsFailures?: number;
+    details?: boolean;
+    warnings?: string[];
+    cached?: boolean;
+    detailsSynced?: boolean;
+  } = {},
 ): PersonalRefreshResult {
+  const detailsIncluded = overrides.details !== false;
   return {
     startedAt: "2026-11-21T00:00:00.000Z",
     finishedAt: overrides.finishedAt ?? "2026-11-21T00:05:00.000Z",
     commit: "abc123def4567890",
     archive: {
       totals: { latestSession: overrides.latestSession ?? "2026-11-20" },
+      cached: overrides.cached ?? false,
     },
-    bulk: { failureCount: 2 },
-    details: { failures: ["NABIL"] },
+    bulk: { failureCount: overrides.bulkFailureCount ?? 2 },
+    details: detailsIncluded
+      ? {
+          failures: Array.from(
+            { length: overrides.detailsFailures ?? 1 },
+            (_, index) => `SYMBOL${index}`,
+          ),
+        }
+      : null,
+    detailsSync:
+      detailsIncluded && overrides.detailsSynced !== false ? {} : null,
     sync: { companies: 471, candleRows: 481_627, quotes: 471 },
-    warnings: ["one", "two"],
+    warnings: overrides.warnings ?? ["one", "two"],
   } as unknown as PersonalRefreshResult;
 }
 
@@ -64,6 +85,9 @@ function options(
     policy: {} as RuntimePolicy,
     intervalMinutes: 15,
     initialDelayMs: 10,
+    // Keep tests hermetic: a developer shell with NEPSE_AUTO_DETAILS set must
+    // not flip the first-run expectations.
+    env: {},
     runRefresh,
     now: () => new Date("2026-11-21T00:00:00.000Z"),
     ...overrides,
@@ -97,7 +121,9 @@ describe("createAutoRefresh", () => {
       commit: "abc123def4567890",
       latestSession: "2026-11-20",
       intervalMinutes: 15,
-      detailsEnabled: false,
+      // The mocked refresh writes no company-events.csv, so the first-run
+      // bootstrap stays enabled.
+      detailsEnabled: true,
     });
     expect(status.lastResult).toMatchObject({
       companies: 471,
@@ -242,6 +268,12 @@ describe("createAutoRefresh", () => {
 
   it("lets a manual run request the slow details pass", async () => {
     const dataDir = temporary();
+    // Pretend the one-time events pass already produced rows.
+    writeFileSync(
+      join(dataDir, "company-events.csv"),
+      "symbol,type,date,fiscalYear,title,detail,url,source,classification,notes,fetchedAt\n" +
+        "NABIL,dividend,2026-01-01,2082/83,Test dividend,detail,https://example.com,sharesansar,unofficial,note,2026-11-21T00:00:00.000Z\n",
+    );
     const runRefresh = vi.fn(async () => refreshResult());
     const handle = createAutoRefresh(options(dataDir, runRefresh));
 
@@ -253,6 +285,41 @@ describe("createAutoRefresh", () => {
     await handle.runNow("manual", { details: true });
     expect(runRefresh).toHaveBeenLastCalledWith(
       expect.objectContaining({ includeDetails: true }),
+    );
+  });
+
+  it("fetches company events once when they have never been written", async () => {
+    const dataDir = temporary();
+    const runRefresh = vi.fn(async () => refreshResult());
+    const handle = createAutoRefresh(options(dataDir, runRefresh));
+
+    await handle.runNow("manual");
+    expect(runRefresh).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includeDetails: true }),
+    );
+
+    writeFileSync(
+      join(dataDir, "company-events.csv"),
+      "symbol,type,date,fiscalYear,title,detail,url,source,classification,notes,fetchedAt\n" +
+        "NABIL,dividend,2026-01-01,2082/83,Test dividend,detail,https://example.com,sharesansar,unofficial,note,2026-11-21T00:00:00.000Z\n",
+    );
+
+    await handle.runNow("manual");
+    expect(runRefresh).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includeDetails: false }),
+    );
+  });
+
+  it("lets NEPSE_AUTO_DETAILS=0 disable the first-run details pass", async () => {
+    const dataDir = temporary();
+    const runRefresh = vi.fn(async () => refreshResult());
+    const handle = createAutoRefresh(
+      options(dataDir, runRefresh, { env: { NEPSE_AUTO_DETAILS: "0" } }),
+    );
+
+    await handle.runNow("manual");
+    expect(runRefresh).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includeDetails: false }),
     );
   });
 
@@ -353,5 +420,265 @@ describe("createAutoRefresh", () => {
     await handle.runNow("manual");
     // Friday's session is current; the next close is Monday 15:10 NPT.
     expect(handle.status().nextCheckAt).toBe("2026-11-23T09:25:00.000Z");
+  });
+
+  it("reports a clean run as a full success", async () => {
+    const dataDir = temporary();
+    const handle = createAutoRefresh(
+      options(dataDir, async () =>
+        refreshResult({
+          bulkFailureCount: 0,
+          detailsFailures: 0,
+          warnings: [],
+        }),
+      ),
+    );
+
+    await handle.runNow("manual");
+    const status = handle.status();
+    expect(status.lastOutcome).toBe("success");
+    expect(status.lastResult?.outcome).toBe("success");
+    expect(status.lastResult?.warningMessages).toEqual([]);
+    expect(status.lastResult?.detailsIncluded).toBe(true);
+    expect(status.lastResult?.detailsSynced).toBe(true);
+    expect(status.lastSuccessAt).toBe("2026-11-21T00:05:00.000Z");
+  });
+
+  it("reports a run with failed sub-sources as partial, not failed", async () => {
+    const dataDir = temporary();
+    const handle = createAutoRefresh(
+      options(dataDir, async () =>
+        refreshResult({
+          bulkFailureCount: 2,
+          detailsFailures: 1,
+          warnings: [
+            "2 public web source requests failed; the archive import continues",
+            "1 company detail page failed; the import continues",
+          ],
+        }),
+      ),
+    );
+
+    await handle.runNow("manual");
+    const status = handle.status();
+    expect(status.lastOutcome).toBe("partial");
+    expect(status.lastError).toBeNull();
+    expect(status.lastSuccessAt).not.toBeNull();
+    expect(status.lastResult?.outcome).toBe("partial");
+    expect(status.lastResult?.warningMessages).toHaveLength(2);
+    expect(status.lastResult?.bulkFailures).toBe(2);
+    expect(status.lastResult?.detailsFailures).toBe(1);
+  });
+
+  it("treats a cached archive and a missing details pass as partial", async () => {
+    const dataDir = temporary();
+    const cached = createAutoRefresh(
+      options(dataDir, async () =>
+        refreshResult({
+          bulkFailureCount: 0,
+          detailsFailures: 0,
+          cached: true,
+          warnings: [
+            "Using cached data from 2026-11-20. No new history was added; the app will retry automatically.",
+          ],
+        }),
+      ),
+    );
+    await cached.runNow("manual");
+    expect(cached.status().lastOutcome).toBe("partial");
+    expect(cached.status().lastResult?.cacheNote).toContain("Using cached data");
+    // The remote check failed, so the scheduler retries sooner than the
+    // normal interval even though the cached prices were imported.
+    expect(cached.status().consecutiveFailures).toBe(1);
+    expect(cached.status().nextCheckKind).toBe("retry");
+    expect(cached.status().retryDelayMinutes).toBe(15);
+
+    const noDetails = createAutoRefresh(
+      options(dataDir, async () =>
+        refreshResult({
+          bulkFailureCount: 0,
+          detailsFailures: 0,
+          details: false,
+          warnings: [],
+        }),
+      ),
+    );
+    await noDetails.runNow("manual");
+    expect(noDetails.status().lastOutcome).toBe("partial");
+    expect(noDetails.status().lastResult?.detailsSynced).toBe(false);
+  });
+
+  it("records a phase timeline and invalidates caches after the first import", async () => {
+    const dataDir = temporary();
+    const onChanged = vi.fn();
+    let clock = new Date("2026-11-21T00:00:00.000Z");
+    const now = () => new Date(clock.getTime());
+    const advance = (ms: number) => {
+      clock = new Date(clock.getTime() + ms);
+    };
+    const runRefresh = async (
+      refreshOptions: PersonalRefreshOptions,
+    ): Promise<PersonalRefreshResult> => {
+      advance(1_000);
+      refreshOptions.onPhase?.("archive");
+      advance(2_000);
+      refreshOptions.onProgress?.("fetching the public archive");
+      refreshOptions.onPhase?.("bulk");
+      advance(1_000);
+      refreshOptions.onPhase?.("sync");
+      advance(1_000);
+      refreshOptions.onPhase?.("details");
+      advance(1_000);
+      refreshOptions.onPhase?.("sync");
+      advance(1_000);
+      return refreshResult({
+        finishedAt: clock.toISOString(),
+        bulkFailureCount: 0,
+        detailsFailures: 0,
+        warnings: [],
+      });
+    };
+    const handle = createAutoRefresh(
+      options(dataDir, runRefresh, { onChanged, now }),
+    );
+
+    await handle.runNow("manual");
+    const status = handle.status();
+    expect(status.phases.map((phase) => phase.phase)).toEqual([
+      "checking",
+      "archive",
+      "bulk",
+      "sync",
+      "details",
+      "sync",
+    ]);
+    expect(status.firstImportAt).toBe("2026-11-21T00:00:05.000Z");
+    expect(status.lastResult?.phases).toHaveLength(6);
+    expect(status.lastResult?.durationMs).toBe(7_000);
+    // Once when the first import is visible, once after the details import.
+    expect(onChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a friendly failure, retry timing and the last good data", async () => {
+    const dataDir = temporary();
+    let fail = false;
+    const handle = createAutoRefresh(
+      options(dataDir, async () => {
+        if (fail) throw new Error("getaddrinfo ENOTFOUND github.com");
+        return refreshResult({
+          bulkFailureCount: 0,
+          detailsFailures: 0,
+          warnings: [],
+        });
+      }),
+    );
+
+    await handle.runNow("manual");
+    fail = true;
+    await expect(handle.runNow("manual")).rejects.toThrow(/ENOTFOUND/);
+
+    const status = handle.status();
+    expect(status.lastOutcome).toBe("failed");
+    expect(status.lastError).toMatch(/could not reach the update server/i);
+    expect(status.lastFailureAt).not.toBeNull();
+    expect(status.nextCheckKind).toBe("retry");
+    expect(status.retryDelayMinutes).toBe(15);
+    // The previous successful import is still visible and reportable.
+    expect(status.lastSuccessAt).toBe("2026-11-21T00:05:00.000Z");
+    expect(status.lastResult?.outcome).toBe("success");
+  });
+
+  it("explains a missing archive address without hiding the cause", async () => {
+    const dataDir = temporary();
+    const handle = createAutoRefresh(
+      options(dataDir, async () => {
+        throw new Error(
+          "Could not fetch the archive over HTTP (GitHub commit check returned HTTP 404)",
+        );
+      }),
+    );
+
+    await expect(handle.runNow("manual")).rejects.toThrow(/HTTP 404/);
+    expect(handle.status().lastError).toMatch(
+      /archive address was not found \(HTTP 404\)/i,
+    );
+  });
+
+  it("turns a missing provider into an actionable error", async () => {
+    const dataDir = temporary();
+    const handle = createAutoRefresh(
+      options(dataDir, async () => refreshResult(), {
+        provider: null,
+      }),
+    );
+
+    await expect(handle.runNow("manual")).rejects.toThrow(
+      /provider is unavailable/,
+    );
+    expect(handle.status().lastError).toMatch(
+      /free-source data provider is not configured/i,
+    );
+    expect(handle.status().lastOutcome).toBe("failed");
+  });
+
+  it("marks a silent running phase as stalled without cancelling it", async () => {
+    const dataDir = temporary();
+    let clock = new Date("2026-11-21T00:00:00.000Z");
+    let release!: () => void;
+    const gate = new Promise<void>((resolveGate) => {
+      release = resolveGate;
+    });
+    const runRefresh = async (
+      refreshOptions: PersonalRefreshOptions,
+    ): Promise<PersonalRefreshResult> => {
+      refreshOptions.onPhase?.("details");
+      await gate;
+      return refreshResult({
+        bulkFailureCount: 0,
+        detailsFailures: 0,
+        warnings: [],
+      });
+    };
+    const handle = createAutoRefresh(
+      options(dataDir, runRefresh, {
+        now: () => new Date(clock.getTime()),
+      }),
+    );
+
+    const pending = handle.runNow("manual");
+    expect(handle.status().phase).toBe("details");
+    expect(handle.status().stalled).toBe(false);
+    clock = new Date(clock.getTime() + 11 * 60_000);
+    expect(handle.status().stalled).toBe(true);
+    expect(handle.status().running).toBe(true);
+
+    release();
+    await pending;
+    expect(handle.status().running).toBe(false);
+    expect(handle.status().stalled).toBe(false);
+  });
+
+  it("persists the new outcome and timeline fields across restarts", async () => {
+    const dataDir = temporary();
+    const first = createAutoRefresh(
+      options(dataDir, async () =>
+        refreshResult({
+          bulkFailureCount: 0,
+          detailsFailures: 0,
+          warnings: [],
+        }),
+      ),
+    );
+    await first.runNow("manual");
+
+    const second = createAutoRefresh(
+      options(dataDir, async () => refreshResult()),
+    );
+    const status = second.status();
+    expect(status.lastOutcome).toBe("success");
+    expect(status.lastAttemptAt).not.toBeNull();
+    expect(status.firstImportAt).not.toBeNull();
+    expect(status.lastResult?.phases.length).toBeGreaterThan(0);
+    expect(status.lastResult?.outcome).toBe("success");
   });
 });

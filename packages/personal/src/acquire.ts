@@ -93,6 +93,18 @@ export interface AcquireOptions {
    * falls back to git; the shipped desktop app relies on the HTTPS path.
    */
   transport?: AcquireTransport;
+  /**
+   * Attempts for the HTTPS archive path before falling back to git. A
+   * transient DNS/connection failure should not send a git-less client
+   * straight to a dead end. Default 2 (one retry).
+   */
+  httpAttempts?: number;
+  /** Delay between HTTPS attempts. Default 1500 ms. */
+  retryDelayMs?: number;
+  /** Timeout for one git command. Default 180000 ms. */
+  gitTimeoutMs?: number;
+  /** Injectable fetch used by tests; production uses the global fetch. */
+  fetchImpl?: typeof fetch;
   /** Receives human-readable fetch progress lines. */
   onProgress?: (message: string) => void;
   now?: Date;
@@ -263,6 +275,7 @@ async function git(
   args: string[],
   cwd: string | undefined,
   attempts = 3,
+  timeoutMs = 180_000,
 ): Promise<string> {
   let lastError: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -270,7 +283,7 @@ async function git(
       const result = await execFileAsync("git", args, {
         ...(cwd ? { cwd } : {}),
         maxBuffer: 32 * 1024 * 1024,
-        timeout: 120_000,
+        timeout: timeoutMs,
       });
       return result.stdout.trim();
     } catch (error) {
@@ -289,6 +302,20 @@ async function tryGit(args: string[], cwd: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Retry only failures that can plausibly succeed on a second attempt. A bad
+ * ref (HTTP 404), a missing asset or a malformed archive will fail the same
+ * way every time and should surface immediately.
+ */
+function isRetryableFetchError(error: unknown): boolean {
+  const raw = message(error).toLowerCase();
+  if (/http (400|401|403|404|410)\b/.test(raw)) return false;
+  if (/http (408|429|5\d\d)\b/.test(raw)) return true;
+  return /fetch failed|network|timed? ?out|timeout|aborted|econn|enotfound|eai_again|socket|truncated|premature|unexpected eof|terminated/.test(
+    raw,
+  );
 }
 
 function sanitizePathPart(value: string): string {
@@ -386,13 +413,21 @@ async function prepareRepoOverGit(
   }
 
   mkdirSync(cacheDir, { recursive: true });
+  const timeoutMs = Math.max(30_000, options.gitTimeoutMs ?? 180_000);
 
   if (existsSync(join(repoDir, ".git"))) {
     await git(
       ["-C", repoDir, "fetch", "--depth", "1", "origin", ref],
       repoDir,
+      3,
+      timeoutMs,
     );
-    await git(["-C", repoDir, "reset", "--hard", "FETCH_HEAD"], repoDir);
+    await git(
+      ["-C", repoDir, "reset", "--hard", "FETCH_HEAD"],
+      repoDir,
+      3,
+      timeoutMs,
+    );
   } else {
     // Clone beside the old checkout and swap only after a successful clone,
     // so a failed fetch cannot destroy a usable tarball checkout.
@@ -411,6 +446,8 @@ async function prepareRepoOverGit(
           incoming,
         ],
         undefined,
+        3,
+        timeoutMs,
       );
       rmSync(repoDir, { recursive: true, force: true });
       renameSync(incoming, repoDir);
@@ -419,7 +456,12 @@ async function prepareRepoOverGit(
     }
   }
 
-  const commit = await git(["-C", repoDir, "rev-parse", "HEAD"], repoDir);
+  const commit = await git(
+    ["-C", repoDir, "rev-parse", "HEAD"],
+    repoDir,
+    3,
+    timeoutMs,
+  );
   const retrievedAt = now.toISOString();
   writeJson(markerPath, {
     checkedAt: retrievedAt,
@@ -466,33 +508,56 @@ async function prepareRepo(
   let httpError: unknown;
 
   if (transport !== "git") {
-    try {
-      const result = await prepareRepoOverHttp({
-        repoDir,
-        cacheDir,
-        sourceUrl,
-        ref,
-        ...(options.force !== undefined ? { force: options.force } : {}),
-        ...(options.maxAgeMinutes !== undefined
-          ? { maxAgeMinutes: options.maxAgeMinutes }
-          : {}),
-        ...(options.onProgress ? { onProgress: options.onProgress } : {}),
-        now,
-      });
-      return {
-        repoDir: result.repoDir,
-        commit: result.commit,
-        retrievedAt: result.retrievedAt,
-        cached: result.cached,
-        ...(result.warning ? { warning: result.warning } : {}),
-      };
-    } catch (error) {
-      httpError = error;
-      if (transport === "http") throw error;
-      options.onProgress?.(
-        `HTTPS archive fetch failed (${message(error)}); trying the git fallback`,
-      );
+    const requestedAttempts = options.httpAttempts ?? 2;
+    const attempts = Number.isFinite(requestedAttempts)
+      ? Math.max(1, Math.min(4, Math.floor(requestedAttempts)))
+      : 2;
+    const requestedDelay = options.retryDelayMs ?? 1_500;
+    const retryDelayMs = Number.isFinite(requestedDelay)
+      ? Math.max(0, requestedDelay)
+      : 1_500;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        const result = await prepareRepoOverHttp({
+          repoDir,
+          cacheDir,
+          sourceUrl,
+          ref,
+          ...(options.force !== undefined ? { force: options.force } : {}),
+          ...(options.maxAgeMinutes !== undefined
+            ? { maxAgeMinutes: options.maxAgeMinutes }
+            : {}),
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+          now,
+        });
+        return {
+          repoDir: result.repoDir,
+          commit: result.commit,
+          retrievedAt: result.retrievedAt,
+          cached: result.cached,
+          ...(result.warning ? { warning: result.warning } : {}),
+        };
+      } catch (error) {
+        httpError = error;
+        const retry =
+          attempt < attempts && isRetryableFetchError(error);
+        if (!retry) break;
+        const seconds = (retryDelayMs / 1_000).toFixed(1);
+        options.onProgress?.(
+          `HTTPS archive fetch failed (${message(error)}); retrying in ${seconds}s (attempt ${attempt + 1} of ${attempts})`,
+        );
+        await delay(retryDelayMs);
+      }
     }
+    if (transport === "http") {
+      throw httpError instanceof Error
+        ? httpError
+        : new Error(`Could not fetch the archive: ${message(httpError)}`);
+    }
+    options.onProgress?.(
+      `HTTPS archive fetch failed (${message(httpError)}); trying the git fallback`,
+    );
   }
 
   try {
@@ -505,9 +570,16 @@ async function prepareRepo(
       ref,
     );
   } catch (gitError) {
+    const gitMissing = /spawn git enoent|git.*enoent|enoent.*git/i.test(
+      message(gitError),
+    );
     const failures = httpError
-      ? `over HTTP (${message(httpError)}) or git (${message(gitError)})`
-      : `over git (${message(gitError)})`;
+      ? gitMissing
+        ? `over HTTP (${message(httpError)}); git is not installed`
+        : `over HTTP (${message(httpError)}) or git (${message(gitError)})`
+      : gitMissing
+        ? "because git is not installed"
+        : `over git (${message(gitError)})`;
     const cached = cachedRepoState(
       repoDir,
       cacheDir,
@@ -517,8 +589,12 @@ async function prepareRepo(
     if (cached) return cached;
     throw new Error(
       httpError
-        ? `Could not fetch the archive over HTTP (${message(httpError)}) or git (${message(gitError)})`
-        : `Could not fetch the archive (${message(gitError)})`,
+        ? gitMissing
+          ? `Could not fetch the archive over HTTP (${message(httpError)}); git is not installed`
+          : `Could not fetch the archive over HTTP (${message(httpError)}) or git (${message(gitError)})`
+        : gitMissing
+          ? "Could not fetch the archive: git is not installed"
+          : `Could not fetch the archive (git (${message(gitError)}))`,
     );
   }
 }

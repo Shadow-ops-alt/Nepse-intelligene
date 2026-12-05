@@ -118,6 +118,81 @@ afterEach(() => {
   }
 });
 
+describe("archive fetch retries", () => {
+  it("retries a transient HTTPS failure before surfacing the final error", async () => {
+    const output = temporary("retry-out");
+    const progress: string[] = [];
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError("fetch failed");
+      return new Response("not found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    await expect(
+      acquireNepseSource({
+        outputDir: output,
+        transport: "http",
+        httpAttempts: 2,
+        retryDelayMs: 0,
+        fetchImpl,
+        onProgress: (line) => progress.push(line),
+        now: new Date("2026-12-05T00:00:00.000Z"),
+      }),
+    ).rejects.toThrow(/HTTP 404/);
+
+    expect(calls).toBe(2);
+    expect(progress.some((line) => /retrying in/i.test(line))).toBe(true);
+  });
+
+  it("does not retry a non-transient HTTP error", async () => {
+    const output = temporary("no-retry-out");
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response("not found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    await expect(
+      acquireNepseSource({
+        outputDir: output,
+        transport: "http",
+        httpAttempts: 3,
+        retryDelayMs: 0,
+        fetchImpl,
+        now: new Date("2026-12-05T00:00:00.000Z"),
+      }),
+    ).rejects.toThrow(/HTTP 404/);
+
+    expect(calls).toBe(1);
+  });
+
+  it("retries a rate-limited response", async () => {
+    const output = temporary("rate-limit-out");
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response("rate limited", { status: 429 });
+      }
+      return new Response("still unavailable", { status: 503 });
+    }) as unknown as typeof fetch;
+
+    await expect(
+      acquireNepseSource({
+        outputDir: output,
+        transport: "http",
+        httpAttempts: 2,
+        retryDelayMs: 0,
+        fetchImpl,
+        now: new Date("2026-12-05T00:00:00.000Z"),
+      }),
+    ).rejects.toThrow(/HTTP 503/);
+
+    expect(calls).toBe(2);
+  });
+});
+
 describe("acquireNepseSource", () => {
   it("normalizes the public archive into canonical files and reports exclusions", async () => {
     const source = fixtureSource();

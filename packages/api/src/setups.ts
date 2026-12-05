@@ -21,6 +21,8 @@ export interface SetupScanOptions {
 
 export interface SetupScanRow extends TradeSetup {
   asOf: string;
+  /** Sessions between the setup's trigger and the last stored bar. */
+  sessionsAgo: number;
 }
 
 export interface SetupScanResult {
@@ -73,7 +75,11 @@ export async function computeSetupScan(
     for (const setup of [...best.values()].sort(
       (a, b) => b.confidence - a.confidence,
     )) {
-      rows.push({ ...setup, asOf });
+      rows.push({
+        ...setup,
+        asOf,
+        sessionsAgo: Math.max(0, recent.length - 1 - setup.index),
+      });
     }
   }
   const setups = rows
