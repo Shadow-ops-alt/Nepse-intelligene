@@ -2,6 +2,9 @@
 
 Release date: 5 December 2026
 
+Desktop starter archive: sessions through **2026-11-27**; the first automatic
+update imports **2026-12-04**. The mobile pack ships 2026-12-04 directly.
+
 ## Highlights
 
 ### Chart workspace
