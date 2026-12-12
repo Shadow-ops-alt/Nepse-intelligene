@@ -80,3 +80,11 @@ update imports **2026-12-04**. The mobile pack ships 2026-12-04 directly.
   sessions arrive. A forming pattern is not a confirmed pattern.
 - The Windows installer and Android APK are unsigned development builds; the
   data source is the free unofficial feed.
+
+## Downloads
+
+| Asset | Size | SHA-256 |
+|---|---:|---|
+| `NEPSE-Terminal-0.9.3-x64-setup.exe` | 143,523,478 B | `a8e649a75086277ce83af320eacce89bea5f85886b45fa7241af3a77161ab41a` |
+| `NEPSE-Terminal-0.9.3-standalone.apk` | 12,207,262 B | `aed2e6da36e325c46f24793322cc5414adb41857250cd97f9e88ab86e8c11b60` |
+| `NEPSE-Terminal-0.9.3-mobile-pack.zip` | 11,553,922 B | `7181f3d78435208f551404fe96b35796b66d3cb169a552974676caa2e01659da` |
