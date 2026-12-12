@@ -463,6 +463,7 @@ export function MarketPage({
                 defaultStudies={INDEX_STUDIES}
                 showVolume={false}
                 drawingKey="index:NEPSE"
+                tradeLevels="auto"
               />
               {indexProfile && (
                 <MiniStats

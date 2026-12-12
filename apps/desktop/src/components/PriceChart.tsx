@@ -27,6 +27,7 @@ import {
   cci,
   cmf,
   detectChartPatterns,
+  detectTradeLevels,
   divergences,
   donchian,
   ema,
@@ -56,6 +57,7 @@ import {
   OSCILLATORS,
   type IndicatorSeries,
   type OscillatorId,
+  type TradeLevelPlan,
 } from "@stock/analytics";
 import type { Candle } from "../types";
 import { useTheme, type ResolvedTheme } from "../theme";
@@ -68,6 +70,10 @@ import {
   type AutoShape,
   type DrawingTool,
 } from "./ChartDrawings";
+import {
+  tradeLevelShapes,
+  tradeLevelTrendLabel,
+} from "./tradeLevels";
 
 interface ChartPalette {
   text: string;
@@ -474,6 +480,7 @@ export function PriceChart({
   showVolume = true,
   markers = EMPTY_MARKERS,
   drawingKey = null,
+  tradeLevels = "off",
   onSnapshot,
 }: {
   candles: Candle[];
@@ -490,6 +497,12 @@ export function PriceChart({
   markers?: ChartMarker[];
   /** Enables the drawing toolbar; drawings are stored per key (e.g. symbol). */
   drawingKey?: string | null;
+  /**
+   * Automatic entry/stop/target overlay. "on" starts visible (company charts),
+   * "auto" starts visible only when a setup is detected (NEPSE index), and
+   * "off" leaves the chart untouched.
+   */
+  tradeLevels?: "on" | "auto" | "off";
   /** Enables the "Snap" toolbar button and receives a JPEG data URL. */
   onSnapshot?: (dataUrl: string) => void;
 }) {
@@ -517,6 +530,9 @@ export function PriceChart({
   const [divergenceOscillator, setDivergenceOscillator] = useState<OscillatorId>("rsi");
   const [showMarkers, setShowMarkers] = useState(false);
   const [showPatternZones, setShowPatternZones] = useState(false);
+  const [showTradeLevels, setShowTradeLevels] = useState(tradeLevels === "on");
+  const [tradeLevelIndex, setTradeLevelIndex] = useState(0);
+  const tradeLevelsAutoEnabled = useRef(tradeLevels === "on");
   const [legend, setLegend] = useState<LegendState | null>(null);
   const [panel, setPanel] = useState<"none" | "indicators" | "analysis">("none");
   const [tool, setTool] = useState<DrawingTool>("cursor");
@@ -631,6 +647,43 @@ export function PriceChart({
   );
 
   const palette = PALETTES[resolved];
+
+  // Automatic trade levels. "auto" (NEPSE index) waits until a real setup is
+  // detected; "on" (company charts) starts visible; "off" never computes.
+  const tradeLevelPlans = useMemo<TradeLevelPlan[]>(() => {
+    if (tradeLevels === "off" || series.length < 20) return [];
+    return detectTradeLevels(series, {
+      symbol: series[0]?.symbol,
+      limit: 5,
+    });
+  }, [tradeLevels, series]);
+
+  useEffect(() => {
+    if (tradeLevels !== "auto" || tradeLevelsAutoEnabled.current) return;
+    if (tradeLevelPlans.length === 0) return;
+    tradeLevelsAutoEnabled.current = true;
+    setShowTradeLevels(true);
+  }, [tradeLevels, tradeLevelPlans.length]);
+
+  useEffect(() => {
+    setTradeLevelIndex((index) =>
+      tradeLevelPlans.length === 0 ? 0 : index % tradeLevelPlans.length,
+    );
+  }, [tradeLevelPlans.length]);
+
+  const activeTradeLevel =
+    tradeLevelPlans.length > 0
+      ? (tradeLevelPlans[tradeLevelIndex % tradeLevelPlans.length] ?? null)
+      : null;
+  const tradeOverlayActive = showTradeLevels && activeTradeLevel !== null;
+
+  const tradeLevelAutoShapes = useMemo<AutoShape[]>(
+    () =>
+      activeTradeLevel
+        ? tradeLevelShapes(activeTradeLevel, palette, series.length)
+        : [],
+    [activeTradeLevel, palette, series.length],
+  );
 
   const analysisShapes = useMemo<AutoShape[]>(() => {
     const shapes: AutoShape[] = [];
@@ -829,7 +882,11 @@ export function PriceChart({
             extend: false,
             dashed: true,
             color,
-            label: `${pattern.name}${pattern.status === "confirmed" ? "" : " (forming)"}`,
+            // The trade-level overlay carries the setup name and targets; keep
+            // this outline but drop its duplicate text.
+            label: tradeOverlayActive
+              ? undefined
+              : `${pattern.name}${pattern.status === "confirmed" ? "" : " (forming)"}`,
           });
         }
         if (pattern.target !== undefined) {
@@ -842,7 +899,7 @@ export function PriceChart({
             extend: true,
             dashed: true,
             color,
-            label: "Measured move",
+            label: tradeOverlayActive ? undefined : "Measured move",
           });
         }
       }
@@ -934,6 +991,7 @@ export function PriceChart({
     indicators.profile,
     chartPatterns,
     smc,
+    tradeOverlayActive,
   ]);
 
   // Multi-candle patterns: shade the two or three candles that together form
@@ -975,8 +1033,8 @@ export function PriceChart({
   }, [showPatternZones, candleStyle, markers, dates, series, palette]);
 
   const autoShapes = useMemo(
-    () => [...analysisShapes, ...patternShapes],
-    [analysisShapes, patternShapes],
+    () => [...analysisShapes, ...patternShapes, ...tradeLevelAutoShapes],
+    [analysisShapes, patternShapes, tradeLevelAutoShapes],
   );
 
   const analysisMarkers = useMemo<SeriesMarker<Time>[]>(() => {
@@ -1296,6 +1354,34 @@ export function PriceChart({
       price = candle;
     }
 
+    // Include the active trade levels in the price-scale autoscale. The series
+    // is invisible; it only stops a target or stop that sits outside the candle
+    // range from being drawn off-pane. Both extremes sit on the last two bars
+    // so they stay in the visible range at the default zoom.
+    if (activeTradeLevel && series.length > 1) {
+      const levels = [
+        activeTradeLevel.entry,
+        activeTradeLevel.stop,
+        ...activeTradeLevel.targets,
+      ].filter((value) => Number.isFinite(value) && value > 0);
+      if (levels.length > 1) {
+        const low = Math.min(...levels);
+        const high = Math.max(...levels);
+        if (high > low) {
+          const scaleLine = instance.addSeries(LineSeries, {
+            lineVisible: false,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          });
+          scaleLine.setData([
+            { time: dates[Math.max(0, dates.length - 2)] as Time, value: low },
+            { time: dates[dates.length - 1] as Time, value: high },
+          ]);
+        }
+      }
+    }
+
     const addLine = (
       values: ReadonlyArray<number | null>,
       color: string,
@@ -1603,6 +1689,7 @@ export function PriceChart({
     analysisMarkers,
     legendAt,
     applyRange,
+    activeTradeLevel,
   ]);
 
   const chooseRange = (next: ChartRange) => {
@@ -1657,6 +1744,21 @@ export function PriceChart({
   );
 
   const drawingEnabled = drawingKey !== null;
+  const tradeResult = activeTradeLevel?.result ?? null;
+  const tradeResultTone = !activeTradeLevel
+    ? ""
+    : activeTradeLevel.result.state === "target-hit"
+      ? "trade-result-hit"
+      : activeTradeLevel.result.state === "stopped"
+        ? "trade-result-stopped"
+        : activeTradeLevel.result.state === "open"
+          ? "trade-result-open"
+          : "trade-result-waiting";
+  const tradeResultExit =
+    tradeResult &&
+    (tradeResult.state === "target-hit" || tradeResult.state === "stopped")
+      ? tradeResult.exitPrice
+      : tradeResult?.currentPrice ?? null;
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -1760,6 +1862,36 @@ export function PriceChart({
           >
             Indicators · {overlays.length + studies.length}
           </button>
+          {tradeLevels !== "off" &&
+            (tradeLevels !== "auto" ||
+              showTradeLevels ||
+              tradeLevelPlans.length > 0) && (
+            <button
+              type="button"
+              className="toggle-chip"
+              aria-pressed={showTradeLevels}
+              title="Automatic entry, stop and target levels from the latest detected setup"
+              onClick={() => setShowTradeLevels((value) => !value)}
+            >
+              Setup levels
+              {showTradeLevels && tradeLevelPlans.length === 0 ? " · none" : ""}
+            </button>
+          )}
+          {showTradeLevels && tradeLevelPlans.length > 1 && (
+            <button
+              type="button"
+              className="toggle-chip"
+              title="Cycle the detected setups"
+              onClick={() =>
+                setTradeLevelIndex(
+                  (index) => (index + 1) % tradeLevelPlans.length,
+                )
+              }
+            >
+              {(tradeLevelIndex % tradeLevelPlans.length) + 1}/
+              {tradeLevelPlans.length}
+            </button>
+          )}
           {drawingEnabled && (
             <button
               type="button"
@@ -2183,6 +2315,36 @@ export function PriceChart({
               <strong>{chartPatterns.at(-1)!.status}</strong>
             </span>
           )}
+          {showTradeLevels && activeTradeLevel && (
+            <>
+              <span
+                className={`legend-item setup-legend ${activeTradeLevel.side === "buy" ? "tone-up" : "tone-down"}`}
+                title={`${activeTradeLevel.reasons[0] ?? activeTradeLevel.name}. ${activeTradeLevel.horizon}. Geometric levels from stored candles — not a forecast or advice.`}
+              >
+                <span
+                  className="swatch"
+                  style={{
+                    background:
+                      activeTradeLevel.side === "buy" ? palette.up : palette.down,
+                  }}
+                />
+                {activeTradeLevel.name} · {activeTradeLevel.side} · R:R{" "}
+                {activeTradeLevel.riskReward.toFixed(1)}×
+              </span>
+              <span
+                className={`legend-item setup-trend ${
+                  activeTradeLevel.trend === "confirm"
+                    ? "tone-up"
+                    : activeTradeLevel.trend === "counter"
+                      ? "tone-down"
+                      : ""
+                }`}
+                title="EMA(20/50) and RSI(14) checked against the setup side"
+              >
+                {tradeLevelTrendLabel(activeTradeLevel.trend)}
+              </span>
+            </>
+          )}
           {showMarkers &&
             (markersByDay.get(shown.date) ?? []).map((marker) => (
               <span
@@ -2210,6 +2372,66 @@ export function PriceChart({
         }`}
       >
         <div className="price-chart" ref={container} />
+        {showTradeLevels && activeTradeLevel && tradeResult && (
+          <div
+            className={`trade-result-card ${tradeResultTone}`}
+            aria-label="Trade result computed from stored end-of-day candles; not advice"
+          >
+            <div className="trade-result-head">
+              <span className="trade-result-title">Trade result</span>
+              <span className="trade-result-horizon">
+                {activeTradeLevel.horizon}
+              </span>
+            </div>
+            <div className="trade-result-line">
+              <span>
+                Entry <strong>{fmt(activeTradeLevel.entry)}</strong>
+              </span>
+              <span>
+                {tradeResult.state === "target-hit" ||
+                tradeResult.state === "stopped"
+                  ? "Exit"
+                  : tradeResult.state === "open"
+                    ? "Open"
+                    : "Waiting"}{" "}
+                <strong>{fmt(tradeResultExit)}</strong>
+              </span>
+              {tradeResult.state !== "waiting" && (
+                <span
+                  className={
+                    tradeResult.state === "open"
+                      ? "trade-result-neutral"
+                      : tradeResult.profitPoints >= 0
+                        ? "trade-result-profit"
+                        : "trade-result-loss"
+                  }
+                >
+                  {tradeResult.profitPoints >= 0 ? "+" : ""}
+                  {fmt(tradeResult.profitPoints)} pts (
+                  {tradeResult.profitPoints >= 0 ? "+" : ""}
+                  {fmt(tradeResult.profitPercent, 1)}%)
+                </span>
+              )}
+              {tradeResult.state === "target-hit" && (
+                <span className="trade-result-check" aria-label="Target hit">
+                  ✓
+                </span>
+              )}
+              {tradeResult.state === "stopped" && (
+                <span className="trade-result-check" aria-label="Stopped">
+                  ✕
+                </span>
+              )}
+            </div>
+            {tradeResult.state === "waiting" && (
+              <div className="trade-result-meta">Entry not triggered</div>
+            )}
+            <div className="trade-result-meta">
+              {tradeLevelTrendLabel(activeTradeLevel.trend)} ·{" "}
+              {activeTradeLevel.name}
+            </div>
+          </div>
+        )}
         {(drawingEnabled || autoShapes.length > 0) && (
           <ChartDrawings
             chart={handles?.chart ?? null}

@@ -49,7 +49,7 @@ interface Drawing {
 
 /** Read-only analysis shapes drawn by the app (zones, auto trendlines). */
 export interface AutoShape {
-  kind: "zone" | "line";
+  kind: "zone" | "line" | "annotation";
   color: string;
   label?: string;
   /** zone: price band from `fromIndex` to the right edge (or `toIndex`). */
@@ -64,6 +64,122 @@ export interface AutoShape {
   dashed?: boolean;
   /** Stroke width in CSS pixels; defaults to 1.5. */
   width?: number;
+  /** zone: fill opacity; defaults to 0.14. */
+  alpha?: number;
+  /** Draw the label as a compact pill with automatic de-overlap. */
+  labelStyle?: "pill";
+  /** line label anchor: zone start, line middle, or the right edge. */
+  labelSide?: "start" | "center" | "end";
+  /** annotation: arrow points away from the event in this direction. */
+  direction?: "up" | "down";
+}
+
+interface PillLabel {
+  text: string;
+  /** Pixel anchor; interpretation depends on `align`. */
+  x: number;
+  y: number;
+  color: string;
+  align: "left" | "right" | "center";
+}
+
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  ctx.lineTo(x + r, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function fitPillText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let clipped = text;
+  while (clipped.length > 1 && ctx.measureText(`${clipped}…`).width > maxWidth) {
+    clipped = clipped.slice(0, -1);
+  }
+  return `${clipped}…`;
+}
+
+/**
+ * Pills are placed after every automatic shape, then nudged vertically so two
+ * price levels that sit close together still get readable labels. This keeps
+ * entry/stop/target and evidence labels from stacking on top of each other.
+ */
+function drawPillLabels(
+  ctx: CanvasRenderingContext2D,
+  labels: PillLabel[],
+  paneWidth: number,
+  paneHeight: number,
+  surface: string,
+): void {
+  if (labels.length === 0) return;
+  ctx.save();
+  ctx.font = "600 10px Inter, ui-sans-serif, system-ui, sans-serif";
+  const maxWidth = Math.max(48, paneWidth - 8);
+  const items = labels.map((label) => {
+    const text = fitPillText(ctx, label.text, maxWidth - 12);
+    const width = Math.min(maxWidth, ctx.measureText(text).width + 12);
+    const height = 16;
+    let x = label.x;
+    if (label.align === "right") x = label.x - width;
+    else if (label.align === "center") x = label.x - width / 2;
+    x = Math.max(3, Math.min(paneWidth - width - 3, x));
+    return { ...label, text, width, height, x, top: label.y - height / 2 };
+  });
+
+  items.sort((a, b) => a.top - b.top);
+  let previousBottom = -Infinity;
+  for (const item of items) {
+    item.top = Math.max(3, Math.min(paneHeight - item.height - 3, item.top));
+    if (item.top < previousBottom + 2) item.top = previousBottom + 2;
+    previousBottom = item.top + item.height;
+  }
+  const overflow = previousBottom - (paneHeight - 3);
+  if (overflow > 0) {
+    for (const item of items) item.top -= overflow;
+    let nextTop = paneHeight - 3;
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index]!;
+      if (item.top + item.height > nextTop) item.top = nextTop - item.height;
+      item.top = Math.max(3, item.top);
+      nextTop = item.top - 2;
+    }
+  }
+
+  for (const item of items) {
+    ctx.globalAlpha = 0.94;
+    ctx.fillStyle = surface;
+    roundRectPath(ctx, item.x, item.top, item.width, item.height, 4);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = 1;
+    roundRectPath(ctx, item.x, item.top, item.width, item.height, 4);
+    ctx.stroke();
+    ctx.fillStyle = item.color;
+    ctx.textBaseline = "middle";
+    ctx.fillText(item.text, item.x + 6, item.top + item.height / 2 + 0.5);
+  }
+  ctx.textBaseline = "alphabetic";
+  ctx.restore();
 }
 
 /**
@@ -288,6 +404,10 @@ export function ChartDrawings({
   /** Raw pointer-down pixel, used to tell a click from a press-drag. */
   const downAt = useRef<Px | null>(null);
   const frame = useRef<number | null>(null);
+  /** Theme surface colour for pill backgrounds; one read per chart instance. */
+  const surfaceCache = useRef<{ chart: IChartApi | null; color: string } | null>(
+    null,
+  );
 
   const indexByDate = useRef(new Map<string, number>());
   useEffect(() => {
@@ -420,6 +540,17 @@ export function ChartDrawings({
 
     const xAt = (index: number) => indexToCoordinate(chart, index);
     const yAt = (price: number) => series.priceToCoordinate(price);
+    const surface =
+      surfaceCache.current?.chart === chart
+        ? surfaceCache.current.color
+        : (() => {
+            const color =
+              getComputedStyle(element).getPropertyValue("--surface").trim() ||
+              "#ffffff";
+            surfaceCache.current = { chart, color };
+            return color;
+          })();
+    const pillLabels: PillLabel[] = [];
 
     // Auto analysis shapes first (underneath user drawings).
     for (const shape of auto) {
@@ -431,7 +562,7 @@ export function ChartDrawings({
         const y2 = yAt(shape.low);
         if (y1 === null || y2 === null) continue;
         const right = x2 ?? paneWidth;
-        ctx.globalAlpha = 0.14;
+        ctx.globalAlpha = shape.alpha ?? 0.14;
         ctx.fillStyle = shape.color;
         ctx.fillRect(x1, y1, right - x1, Math.max(1, y2 - y1));
         ctx.globalAlpha = 0.6;
@@ -441,8 +572,18 @@ export function ChartDrawings({
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
         if (shape.label) {
-          ctx.fillStyle = shape.color;
-          ctx.fillText(shape.label, Math.max(x1, 4) + 4, y1 + 12);
+          if (shape.labelStyle === "pill") {
+            pillLabels.push({
+              text: shape.label,
+              x: Math.max(x1, 4) + 6,
+              y: (y1 + y2) / 2,
+              color: shape.color,
+              align: "left",
+            });
+          } else {
+            ctx.fillStyle = shape.color;
+            ctx.fillText(shape.label, Math.max(x1, 4) + 4, y1 + 12);
+          }
         }
       } else if (shape.kind === "line" && shape.fromPrice !== undefined && shape.toPrice !== undefined && shape.toIndex !== undefined) {
         const a: Px = { x: x1, y: yAt(shape.fromPrice) ?? 0 };
@@ -461,11 +602,55 @@ export function ChartDrawings({
         ctx.setLineDash([]);
         ctx.lineWidth = 1.5;
         if (shape.label) {
-          ctx.fillStyle = shape.color;
-          ctx.fillText(shape.label, bx + 4, by - 4);
+          if (shape.labelStyle === "pill") {
+            const side = shape.labelSide ?? "end";
+            const x =
+              side === "start"
+                ? x1 + 6
+                : side === "center"
+                  ? (x1 + bx) / 2
+                  : paneWidth - 6;
+            pillLabels.push({
+              text: shape.label,
+              x,
+              y: by,
+              color: shape.color,
+              align: side === "start" ? "left" : side === "center" ? "center" : "right",
+            });
+          } else {
+            ctx.fillStyle = shape.color;
+            ctx.fillText(shape.label, bx + 4, by - 4);
+          }
+        }
+      } else if (shape.kind === "annotation" && shape.fromPrice !== undefined) {
+        const x = xAt(shape.fromIndex);
+        const y = yAt(shape.fromPrice);
+        if (x === null || y === null) continue;
+        const down = shape.direction === "down";
+        const tipY = y + (down ? 8 : -8);
+        const baseY = y + (down ? 16 : -16);
+        ctx.fillStyle = shape.color;
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(x, tipY);
+        ctx.lineTo(x - 4.5, baseY);
+        ctx.lineTo(x + 4.5, baseY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        if (shape.label) {
+          pillLabels.push({
+            text: shape.label,
+            x,
+            y: y + (down ? 26 : -26),
+            color: shape.color,
+            align: "center",
+          });
         }
       }
     }
+
+    drawPillLabels(ctx, pillLabels, paneWidth, paneHeight, surface);
 
     // The hover point previews the next click of a multi-point drawing.
     const draftPoints =
