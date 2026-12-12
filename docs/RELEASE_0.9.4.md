@@ -1,0 +1,51 @@
+# NEPSE Terminal 0.9.4
+
+Release date: 12 December 2026
+
+## Highlights
+
+### Auto trade levels on every company chart
+- Each company chart now detects the latest actionable setup and draws the
+  trade on the price axis: **entry**, **stop-loss**, **target 1 / exit** and
+  **target 2** when the setup has one.
+- A translucent **red risk zone** runs from entry to stop; a translucent
+  **green reward zone** runs from entry to target. Both extend to the right
+  edge so the geometry stays visible while price moves.
+- Labels carry the price and distance from entry, e.g.
+  `Entry 292.50`, `Stop 277.35 (-5.2%)`, `Target 322.80 (+10.4%)`.
+- Bullish and bearish setups are direction-aware: bottoms, inverse shoulders,
+  bull flags and demand blocks put stop below and target above; tops,
+  shoulders, bear flags and supply blocks do the reverse.
+- Levels come from real detected geometry — neckline, measured move, order
+  block / FVG zone, setup-engine entry/stop/targets and an ATR buffer — never
+  from invented numbers. A failed or stale setup draws nothing.
+- A `Setup levels` chart control hides the overlay or cycles through the
+  actionable setups for that company. Company charts default to the most
+  recent, highest-confidence setup so the chart stays readable.
+
+### Smart-money read
+- `smartMoneyRead` adds an evidence level plus the nearest structural demand
+  (buy) and supply (sell) targets and zones, with an ATR fallback when no
+  structure exists. The company page and chart overlay use the same numbers.
+
+### Coverage
+- Chart patterns: double/triple top and bottom, head and shoulders (and
+  inverse), ascending/descending/symmetrical triangle, rising/falling wedge,
+  broadening triangle, bull/bear flag and pennant, cup and handle (and
+  inverse), rounding top/bottom.
+- Setup systems: SMC/ICT order blocks, fair-value gaps, BOS/CHoCH, liquidity
+  sweeps, premium/discount OTE, Wyckoff, VSA, trendlines, support/resistance,
+  supply/demand, breakout/retest, candle+volume, divergence, momentum and
+  confluence.
+
+## Verification
+- `pnpm typecheck`, `pnpm test` and `pnpm build:web`.
+- Desktop and 390px mobile screenshots for bullish, bearish and no-setup
+  companies; no label pile-up, no console errors, no horizontal overflow.
+
+## Limits
+- These are geometric levels from stored end-of-day prices, not predictions or
+  investment advice. A measured move is the textbook objective, not a promise.
+- Pattern detection uses confirmed fractal pivots; forming patterns can
+  repaint as new sessions arrive.
+- The free unofficial feed and unsigned development builds remain as before.
