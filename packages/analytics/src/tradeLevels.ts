@@ -286,30 +286,14 @@ function patternSide(pattern: ChartPatternHit): TradeLevelSide | null {
   return null;
 }
 
-function horizonFor(source: TradeLevelSource, system: string, name: string): string {
-  if (source === "pattern") {
-    const lower = name.toLowerCase();
-    if (/flag|pennant/.test(lower)) return "3–10 day swing";
-    if (/cup|rounding/.test(lower)) return "10–30 day swing";
-    return "5–20 day swing";
-  }
-  switch (system) {
-    case "breakout-retest":
-    case "momentum":
-    case "candlestick-volume":
-    case "vsa":
-    case "divergence":
-      return "3–10 day swing";
-    case "wyckoff":
-      return "10–30 day swing";
-    case "trendline":
-    case "support-resistance":
-      return "5–15 day swing";
-    case "chart-pattern":
-      return "5–20 day swing";
-    default:
-      return "5–20 day swing";
-  }
+/**
+ * Every setup the chart overlay surfaces is framed as a short swing trade.
+ * The client's reference workflow is a 3–10 day swing, so the horizon shown on
+ * the card and legend uses that single, honest window instead of mixing
+ * 5–20, 10–30 and 5–15 day buckets.
+ */
+function horizonFor(): string {
+  return "3–10 day swing";
 }
 
 function trendConfirmation(
@@ -561,7 +545,7 @@ function finalizePlan(
   return {
     ...base,
     entryZone: zone,
-    horizon: horizonFor(base.source, base.system, base.name),
+    horizon: horizonFor(),
     trend: trendConfirmation(base.side, candles),
     evidence: collectEvidence(base, smc),
     result: evaluateTradeResult(base, candles),

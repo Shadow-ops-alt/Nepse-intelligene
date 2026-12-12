@@ -139,9 +139,9 @@ const GROUP_LABEL: Record<StocksProGroup, string> = {
 
 const HORIZON: Record<string, string> = {
   "chart-pattern": "3–10 days",
-  "smc-order-block": "1–7 days",
-  divergence: "5–10 days",
-  "liquidity-sweep": "1–3 days",
+  "smc-order-block": "3–10 days",
+  divergence: "3–10 days",
+  "liquidity-sweep": "3–10 days",
   trend: "3–10 days",
 };
 
