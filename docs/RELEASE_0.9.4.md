@@ -45,9 +45,13 @@ Release date: 12 December 2026
   draws levels for every setup the app does detect.
 
 ## Verification
-- `pnpm typecheck`, `pnpm test` and `pnpm build:web`.
-- Desktop and 390px mobile screenshots for bullish, bearish and no-setup
-  companies; no label pile-up, no console errors, no horizontal overflow.
+- `pnpm -r test`: 467 tests pass (analytics 267, API 93, personal 58, store
+  20, core 14, providers 13, validation 2).
+- `pnpm typecheck` and `pnpm build:web` pass.
+- Desktop and 390px mobile screenshots for bullish, bearish, target-hit and
+  no-setup companies, plus the NEPSE index; no label pile-up, no console
+  errors, no horizontal overflow. The overlay survives Candles/Hollow/Heikin/
+  Bars/Line/Area, dark mode and fullscreen.
 
 ## Limits
 - These are geometric levels from stored end-of-day prices, not predictions or
