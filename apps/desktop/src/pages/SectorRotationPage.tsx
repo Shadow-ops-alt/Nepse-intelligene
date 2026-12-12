@@ -14,6 +14,7 @@ import { formatNumber, formatPercent } from "../api";
 import {
   Badge,
   Card,
+  ClickableRow,
   EmptyState,
   MiniStats,
   Notice,
@@ -103,6 +104,7 @@ export function SectorRotationPage() {
 
   const [windowWeeks, setWindowWeeks] = useState(14);
   const [trailWeeks, setTrailWeeks] = useState(8);
+  const [selectedSector, setSelectedSector] = useState<string | null>(null);
 
   const sectorSeries = useMemo(() => aggregateSectors(universe), [universe]);
   const market = useMemo(() => marketBenchmark(universe), [universe]);
@@ -155,6 +157,34 @@ export function SectorRotationPage() {
     }
     return meta;
   }, [sectorSeries, leaderGroups]);
+
+  const sectorOptions = useMemo(
+    () =>
+      ranked
+        .map((result) => ({
+          symbol: result.symbol,
+          name: result.name ?? result.symbol,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [ranked],
+  );
+
+  const selected = useMemo(
+    () =>
+      ranked.find((result) => result.symbol === selectedSector) ?? null,
+    [ranked, selectedSector],
+  );
+  const activeSector = selected?.symbol ?? null;
+
+  const selectedKey = selected ? selected.name ?? selected.symbol : null;
+  const selectedMeta = selectedKey ? sectorMeta.get(selectedKey) : undefined;
+  const selectedGroup = useMemo(
+    () =>
+      selectedKey
+        ? leaderGroups.find((group) => group.sector === selectedKey) ?? null
+        : null,
+    [leaderGroups, selectedKey],
+  );
 
   if (screener.error) {
     return (
@@ -223,6 +253,24 @@ export function SectorRotationPage() {
               ))}
             </select>
           </label>
+          <label>
+            <span>Sector</span>
+            <select
+              value={activeSector ?? "all"}
+              onChange={(event) =>
+                setSelectedSector(
+                  event.target.value === "all" ? null : event.target.value,
+                )
+              }
+            >
+              <option value="all">All sectors</option>
+              {sectorOptions.map((sector) => (
+                <option key={sector.symbol} value={sector.symbol}>
+                  {sector.name}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         <MiniStats
@@ -274,6 +322,12 @@ export function SectorRotationPage() {
             ) : (
               <RrgScatter
                 results={results}
+                selectedSymbol={activeSector}
+                onSelect={(symbol) =>
+                  setSelectedSector((current) =>
+                    current === symbol ? null : symbol,
+                  )
+                }
                 showHeading
                 showLabels
                 labelLimit={20}
@@ -291,6 +345,105 @@ export function SectorRotationPage() {
           </div>
         </div>
       </Card>
+
+      {selected && (
+        <Card
+          title={`${selectedKey} · sector focus`}
+          subtitle={`${selected.symbol} · ${selectedMeta?.members ?? 0} active member${
+            (selectedMeta?.members ?? 0) === 1 ? "" : "s"
+          } · weekly trail`}
+          action={
+            <button
+              type="button"
+              className="button"
+              onClick={() => setSelectedSector(null)}
+            >
+              Clear selection
+            </button>
+          }
+        >
+          <div className="rrg-detail-grid">
+            <div>
+              <span className="rrg-detail-label">Quadrant</span>
+              <Badge tone={quadrantTone(selected.quadrant)}>
+                {selected.quadrant}
+              </Badge>
+            </div>
+            <div>
+              <span className="rrg-detail-label">RS-Ratio</span>
+              <strong>{formatNumber(selected.x, 2)}</strong>
+            </div>
+            <div>
+              <span className="rrg-detail-label">RS-Momentum</span>
+              <strong>{formatNumber(selected.y, 2)}</strong>
+            </div>
+            <div>
+              <span className="rrg-detail-label">1W relative</span>
+              <strong className={`tone-${deltaTone(selected.rsChangePercent)}`}>
+                {formatPercent(selected.rsChangePercent)}
+              </strong>
+            </div>
+            <div>
+              <span className="rrg-detail-label">Rank</span>
+              <strong>
+                #{selected.rank}
+                {selected.rankChange !== null && selected.rankChange !== 0
+                  ? ` (${signed(selected.rankChange, 0)})`
+                  : ""}
+              </strong>
+            </div>
+            <div>
+              <span className="rrg-detail-label">Heading</span>
+              <strong>
+                {angleArrow(selected.angle)}{" "}
+                {selected.angle === null ? "—" : `${selected.angle.toFixed(0)}°`}
+              </strong>
+            </div>
+          </div>
+
+          {selectedGroup && selectedGroup.members.length > 0 && (
+            <div className="rrg-detail-trail">
+              <span className="rrg-detail-label">Top members by 1W return</span>
+              <div className="rrg-trail-list">
+                {selectedGroup.members.map((member) => (
+                  <span key={member.symbol} className="rrg-trail-chip">
+                    {member.symbol}{" "}
+                    <span className={`tone-${deltaTone(member.return1W)}`}>
+                      {formatPercent(member.return1W)}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="rrg-detail-trail">
+            <span className="rrg-detail-label">Last samples</span>
+            <div className="rrg-trail-list">
+              {selected.trail.slice(-6).map((point) => (
+                <span
+                  key={`${selected.symbol}-${point.date}`}
+                  className="rrg-trail-chip"
+                >
+                  {point.date.slice(5)} · {point.x.toFixed(2)} /{" "}
+                  {point.y.toFixed(2)}
+                </span>
+              ))}
+              {selected.trail.length === 0 && (
+                <span className="muted">No tail</span>
+              )}
+            </div>
+          </div>
+
+          {selected.migration && (
+            <Notice tone="info">
+              Moved {selected.migration.from} → {selected.migration.to} over the
+              last sample. Clockwise rotation runs Improving → Leading →
+              Weakening → Lagging.
+            </Notice>
+          )}
+        </Card>
+      )}
 
       <Card
         title="Rotation table"
@@ -326,7 +479,19 @@ export function SectorRotationPage() {
                   const key = result.name ?? result.symbol;
                   const meta = sectorMeta.get(key);
                   return (
-                    <tr key={result.symbol}>
+                    <ClickableRow
+                      key={result.symbol}
+                      onClick={() =>
+                        setSelectedSector((current) =>
+                          current === result.symbol ? null : result.symbol,
+                        )
+                      }
+                      className={
+                        result.symbol === activeSector
+                          ? "rrg-row-selected"
+                          : ""
+                      }
+                    >
                       <td className="right muted">{result.rank}</td>
                       <td>
                         <strong>{key}</strong>
@@ -376,7 +541,7 @@ export function SectorRotationPage() {
                           "—"
                         )}
                       </td>
-                    </tr>
+                    </ClickableRow>
                   );
                 })}
               </tbody>

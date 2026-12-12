@@ -321,6 +321,301 @@ function detectDealingRange(sorted: PriceBar[], lookback: number): DealingRange 
   };
 }
 
+export type SmartMoneyLevel = "High" | "Medium" | "Low" | "None";
+
+export interface SmartMoneyZone {
+  low: number;
+  high: number;
+}
+
+export interface SmartMoneyRead {
+  level: SmartMoneyLevel;
+  /** Evidence tally, 0–9. */
+  score: number;
+  bias: "buy" | "sell" | "neutral";
+  /** Nearest structural demand at or below the last close. */
+  buyTarget: number;
+  buyZone: SmartMoneyZone;
+  buyBasis: string;
+  /** Nearest structural supply at or above the last close. */
+  sellTarget: number;
+  sellZone: SmartMoneyZone;
+  sellBasis: string;
+  reasons: string[];
+}
+
+interface TargetCandidate {
+  price: number;
+  low: number;
+  high: number;
+  basis: string;
+}
+
+function roundPrice(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function average(values: number[]): number | null {
+  if (values.length === 0) return null;
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+/**
+ * One-line smart-money read for a company: an evidence level plus the nearest
+ * structural demand (buy) and supply (sell) levels around the last close.
+ *
+ * The level counts independent SMC/volume clues (0–9) and is deliberately
+ * direction-agnostic: it says how much smart-money footprint exists, while
+ * `bias` says which side the evidence leans. Targets are geometry from stored
+ * candles — demand/supply levels, not a recommendation to trade.
+ */
+export function smartMoneyRead(
+  candles: readonly PriceBar[],
+  analysis?: SmcAnalysis | null,
+  wyckoffPhase?: string | null,
+): SmartMoneyRead | null {
+  const sorted = ascending(candles);
+  if (sorted.length < 15) return null;
+  const last = sorted.at(-1)!;
+  const close = last.close;
+  if (!Number.isFinite(close) || close <= 0) return null;
+
+  const smc = analysis ?? analyzeSmc(sorted);
+  const range = smc.dealingRange;
+  const phase = (wyckoffPhase ?? "").toLowerCase();
+  const reasons: string[] = [];
+  let score = 0;
+
+  const nearBlocks = smc.orderBlocks.filter(
+    (block) =>
+      !block.invalidated &&
+      close >= block.low * 0.97 &&
+      close <= block.high * 1.03,
+  );
+  if (nearBlocks.length > 0) {
+    score += 2;
+    const fresh = nearBlocks.some((block) => !block.mitigated);
+    reasons.push(
+      `${nearBlocks.length} order block${nearBlocks.length === 1 ? "" : "s"} near price${fresh ? " (fresh)" : ""}`,
+    );
+  }
+
+  const recentSweeps = smc.sweeps.filter(
+    (sweep) => sorted.length - 1 - sweep.index <= 10,
+  );
+  if (recentSweeps.length > 0) {
+    score += 2;
+    reasons.push(
+      `${recentSweeps.length} recent liquidity sweep${recentSweeps.length === 1 ? "" : "s"}`,
+    );
+  }
+
+  const recentStructure = smc.structure.filter(
+    (event) => sorted.length - 1 - event.index <= 10,
+  );
+  if (recentStructure.length > 0) {
+    score += 1;
+    reasons.push("recent BOS/CHoCH structure break");
+  }
+
+  const recentGaps = smc.fairValueGaps.filter(
+    (gap) => !gap.filled && sorted.length - 1 - gap.index <= 60,
+  );
+  if (recentGaps.length > 0) {
+    score += 1;
+    reasons.push(
+      `${recentGaps.length} unfilled fair-value gap${recentGaps.length === 1 ? "" : "s"}`,
+    );
+  }
+
+  const volumeAverage = average(
+    sorted.slice(Math.max(0, sorted.length - 21), -1).map((bar) => bar.volume),
+  );
+  const volumeRatio =
+    volumeAverage !== null && volumeAverage > 0
+      ? last.volume / volumeAverage
+      : null;
+  if (volumeRatio !== null) {
+    if (volumeRatio >= 2) score += 2;
+    else if (volumeRatio >= 1.5) score += 1;
+    if (volumeRatio >= 1.5) {
+      reasons.push(
+        `last volume ${volumeRatio.toFixed(1)}× the 20-session average`,
+      );
+    }
+  }
+
+  if (/accumul|markup|distrib|markdown/.test(phase)) {
+    score += 1;
+    reasons.push(`Wyckoff ${wyckoffPhase}`);
+  }
+
+  const level: SmartMoneyLevel =
+    score >= 5
+      ? "High"
+      : score >= 3
+        ? "Medium"
+        : score >= 1
+          ? "Low"
+          : "None";
+
+  let bull = 0;
+  let bear = 0;
+  const latestStructure = smc.structure.reduce<StructureEvent | null>(
+    (latest, event) =>
+      latest === null || event.index > latest.index ? event : latest,
+    null,
+  );
+  if (
+    latestStructure &&
+    sorted.length - 1 - latestStructure.index <= 30
+  ) {
+    if (latestStructure.direction === "bullish") bull += 2;
+    else bear += 2;
+  }
+  const latestSweep = recentSweeps.reduce<LiquiditySweep | null>(
+    (latest, sweep) =>
+      latest === null || sweep.index > latest.index ? sweep : latest,
+    null,
+  );
+  if (latestSweep) {
+    if (latestSweep.kind === "bullish") bull += 2;
+    else bear += 2;
+  }
+  const nearestBlock = nearBlocks.reduce<OrderBlock | null>(
+    (latest, block) =>
+      latest === null || block.candleIndex > latest.candleIndex
+        ? block
+        : latest,
+    null,
+  );
+  if (nearestBlock) {
+    if (nearestBlock.kind === "bullish") bull += 1;
+    else bear += 1;
+  }
+  if (range) {
+    if (range.zone === "discount") bull += 1;
+    else if (range.zone === "premium") bear += 1;
+  }
+  if (/accumul|markup/.test(phase)) bull += 1;
+  else if (/distrib|markdown/.test(phase)) bear += 1;
+  const closeAverage = average(sorted.slice(-20).map((bar) => bar.close));
+  if (closeAverage !== null && closeAverage > 0) {
+    if (close > closeAverage) bull += 1;
+    else if (close < closeAverage) bear += 1;
+  }
+  const bias: SmartMoneyRead["bias"] =
+    bull === bear ? "neutral" : bull > bear ? "buy" : "sell";
+
+  const demand: TargetCandidate[] = [];
+  for (const block of smc.orderBlocks) {
+    if (block.invalidated || block.kind !== "bullish") continue;
+    const price = (block.low + block.high) / 2;
+    if (price > close) continue;
+    demand.push({
+      price,
+      low: Math.min(block.low, block.high),
+      high: Math.max(block.low, block.high),
+      basis: `${block.mitigated ? "tested" : "fresh"} bullish order block`,
+    });
+  }
+  if (range) {
+    const oteLow = Math.min(range.oteBuyLow, range.oteBuyHigh);
+    const oteHigh = Math.max(range.oteBuyLow, range.oteBuyHigh);
+    const price = (oteLow + oteHigh) / 2;
+    if (price <= close) {
+      demand.push({
+        price,
+        low: oteLow,
+        high: oteHigh,
+        basis: "discount OTE band",
+      });
+    }
+    if (range.low <= close) {
+      demand.push({
+        price: range.low,
+        low: range.low,
+        high: range.low,
+        basis: "dealing-range low",
+      });
+    }
+  }
+  const nearestDemand = demand.sort((a, b) => b.price - a.price)[0] ?? null;
+
+  const supply: TargetCandidate[] = [];
+  for (const block of smc.orderBlocks) {
+    if (block.invalidated || block.kind !== "bearish") continue;
+    const price = (block.low + block.high) / 2;
+    if (price < close) continue;
+    supply.push({
+      price,
+      low: Math.min(block.low, block.high),
+      high: Math.max(block.low, block.high),
+      basis: `${block.mitigated ? "tested" : "fresh"} bearish order block`,
+    });
+  }
+  if (range) {
+    const oteLow = Math.min(range.oteSellLow, range.oteSellHigh);
+    const oteHigh = Math.max(range.oteSellLow, range.oteSellHigh);
+    const price = (oteLow + oteHigh) / 2;
+    if (price >= close) {
+      supply.push({
+        price,
+        low: oteLow,
+        high: oteHigh,
+        basis: "premium OTE band",
+      });
+    }
+    if (range.high >= close) {
+      supply.push({
+        price: range.high,
+        low: range.high,
+        high: range.high,
+        basis: "dealing-range high",
+      });
+    }
+  }
+  for (const pool of smc.liquidityPools) {
+    if (pool.swept || pool.kind !== "buy-side" || pool.price < close) continue;
+    supply.push({
+      price: pool.price,
+      low: pool.price,
+      high: pool.price,
+      basis: "buy-side liquidity (equal highs)",
+    });
+  }
+  const nearestSupply = supply.sort((a, b) => a.price - b.price)[0] ?? null;
+
+  const ranges = atr(sorted, 14);
+  const atrValue = ranges.at(-1) ?? null;
+  const atrFallback = atrValue !== null && atrValue > 0 ? atrValue : close * 0.02;
+  const buy: TargetCandidate = nearestDemand ?? {
+    price: close - atrFallback,
+    low: close - atrFallback * 1.25,
+    high: close - atrFallback * 0.75,
+    basis: "ATR volatility band",
+  };
+  const sell: TargetCandidate = nearestSupply ?? {
+    price: close + atrFallback * 1.5,
+    low: close + atrFallback * 1.25,
+    high: close + atrFallback * 1.75,
+    basis: "ATR volatility band",
+  };
+
+  return {
+    level,
+    score,
+    bias,
+    buyTarget: roundPrice(buy.price),
+    buyZone: { low: roundPrice(buy.low), high: roundPrice(buy.high) },
+    buyBasis: buy.basis,
+    sellTarget: roundPrice(sell.price),
+    sellZone: { low: roundPrice(sell.low), high: roundPrice(sell.high) },
+    sellBasis: sell.basis,
+    reasons: reasons.slice(0, 5),
+  };
+}
+
 /**
  * Runs every SMC/ICT detector. `structure` reuses the BOS/CHoCH engine so the
  * chart can draw both from one object.

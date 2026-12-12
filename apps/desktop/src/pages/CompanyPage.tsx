@@ -12,6 +12,7 @@ import {
   quantProfile,
   relativeRisk,
   setupHistory,
+  smartMoneyRead,
   summarizeTimeframe,
   timeframeAlignment,
   type ChartPatternHit,
@@ -19,6 +20,7 @@ import {
   type SetupBias,
   type SetupHistory,
   type SetupSystem,
+  type SmartMoneyLevel,
   type SmcAnalysis,
   type WyckoffAnalysis,
 } from "@stock/analytics";
@@ -186,7 +188,7 @@ export function CompanyPage({
     [candles],
   );
   const smc = useMemo(
-    () => (candles.length >= 30 ? analyzeSmc(candles) : null),
+    () => (candles.length >= 15 ? analyzeSmc(candles) : null),
     [candles],
   );
   const wyckoff = useMemo(
@@ -1898,6 +1900,16 @@ function ChartPatternPanel({
   );
 }
 
+const SMART_MONEY_TONE: Record<
+  SmartMoneyLevel,
+  "good" | "warn" | "bad" | "neutral" | "info"
+> = {
+  High: "good",
+  Medium: "info",
+  Low: "neutral",
+  None: "neutral",
+};
+
 function SmartMoneyPanel({
   candles,
   smc,
@@ -1911,7 +1923,11 @@ function SmartMoneyPanel({
     () => [...candles].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
     [candles],
   );
-  if (!smc) return <EmptyState title="Needs at least 30 sessions" />;
+  const read = useMemo(
+    () => smartMoneyRead(sorted, smc, wyckoff?.phase ?? null),
+    [sorted, smc, wyckoff],
+  );
+  if (!smc) return <EmptyState title="Needs at least 15 sessions" />;
   const range = smc.dealingRange;
   const openBlocks = smc.orderBlocks.filter((block) => !block.invalidated);
   const openGaps = smc.fairValueGaps.filter((gap) => !gap.filled);
@@ -1919,6 +1935,60 @@ function SmartMoneyPanel({
 
   return (
     <div className="stack">
+      {read && (
+        <>
+          <MiniStats
+            items={[
+              {
+                label: "Smart money",
+                value: (
+                  <Badge tone={SMART_MONEY_TONE[read.level]}>{read.level}</Badge>
+                ),
+                hint: `evidence score ${read.score}/9`,
+              },
+              {
+                label: "Bias",
+                value:
+                  read.bias === "buy"
+                    ? "Buy"
+                    : read.bias === "sell"
+                      ? "Sell"
+                      : "Neutral",
+                tone:
+                  read.bias === "buy"
+                    ? "up"
+                    : read.bias === "sell"
+                      ? "down"
+                      : "flat",
+                hint: "structure, sweeps, range zone and trend",
+              },
+              {
+                label: "Buy target",
+                value: formatNumber(read.buyTarget),
+                tone: "up",
+                hint: `${formatNumber(read.buyZone.low)} – ${formatNumber(read.buyZone.high)} · ${read.buyBasis}`,
+              },
+              {
+                label: "Sell target",
+                value: formatNumber(read.sellTarget),
+                tone: "down",
+                hint: `${formatNumber(read.sellZone.low)} – ${formatNumber(read.sellZone.high)} · ${read.sellBasis}`,
+              },
+            ]}
+          />
+          {read.reasons.length > 0 && (
+            <p className="muted small">
+              Evidence: {read.reasons.join(" · ")}.
+            </p>
+          )}
+          <p className="muted small">
+            Buy target is the nearest demand level at or below the last close;
+            sell target is the nearest supply level at or above it. These are
+            structural levels from stored candles, not advice.
+          </p>
+        </>
+      )}
+
       <MiniStats
         items={[
           {
