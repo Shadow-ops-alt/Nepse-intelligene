@@ -68,6 +68,8 @@ export interface AutoShape {
   alpha?: number;
   /** Draw the label as a compact pill with automatic de-overlap. */
   labelStyle?: "pill";
+  /** Shorter label used when the price pane is phone-width. */
+  compactLabel?: string;
   /** line label anchor: zone start, line middle, or the right edge. */
   labelSide?: "start" | "center" | "end";
   /** annotation: arrow points away from the event in this direction. */
@@ -79,6 +81,8 @@ interface PillLabel {
   /** Pixel anchor; interpretation depends on `align`. */
   x: number;
   y: number;
+  /** The true level coordinate, kept for a leader when the pill is nudged. */
+  anchorY: number;
   color: string;
   align: "left" | "right" | "center";
 }
@@ -163,6 +167,30 @@ function drawPillLabels(
       nextTop = item.top - 2;
     }
   }
+
+  // Leaders first: a pill that was nudged still points at its true price.
+  for (const item of items) {
+    const center = item.top + item.height / 2;
+    if (Math.abs(center - item.anchorY) <= 1.5) continue;
+    const leaderX =
+      item.align === "left"
+        ? item.x + 2
+        : item.align === "right"
+          ? item.x + item.width - 2
+          : item.x + item.width / 2;
+    const anchor = Math.max(2, Math.min(paneHeight - 2, item.anchorY));
+    const pillEdge = anchor < center ? item.top : item.top + item.height;
+    ctx.strokeStyle = item.color;
+    ctx.globalAlpha = 0.78;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 2]);
+    ctx.beginPath();
+    ctx.moveTo(leaderX, anchor);
+    ctx.lineTo(leaderX, pillEdge);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.globalAlpha = 1;
 
   for (const item of items) {
     ctx.globalAlpha = 0.94;
@@ -551,6 +579,8 @@ export function ChartDrawings({
             return color;
           })();
     const pillLabels: PillLabel[] = [];
+    /** Phone-width panes: drop secondary evidence and shorten the entry label. */
+    const compact = paneWidth < 520;
 
     // Auto analysis shapes first (underneath user drawings).
     for (const shape of auto) {
@@ -573,12 +603,15 @@ export function ChartDrawings({
         ctx.globalAlpha = 1;
         if (shape.label) {
           if (shape.labelStyle === "pill") {
+            const y = (y1 + y2) / 2;
+            const side = shape.labelSide ?? "start";
             pillLabels.push({
-              text: shape.label,
-              x: Math.max(x1, 4) + 6,
-              y: (y1 + y2) / 2,
+              text: compact && shape.compactLabel ? shape.compactLabel : shape.label,
+              x: side === "end" ? paneWidth - 6 : Math.max(x1, 4) + 6,
+              y,
+              anchorY: y,
               color: shape.color,
-              align: "left",
+              align: side === "end" ? "right" : "left",
             });
           } else {
             ctx.fillStyle = shape.color;
@@ -611,9 +644,10 @@ export function ChartDrawings({
                   ? (x1 + bx) / 2
                   : paneWidth - 6;
             pillLabels.push({
-              text: shape.label,
+              text: compact && shape.compactLabel ? shape.compactLabel : shape.label,
               x,
               y: by,
+              anchorY: by,
               color: shape.color,
               align: side === "start" ? "left" : side === "center" ? "center" : "right",
             });
@@ -623,6 +657,8 @@ export function ChartDrawings({
           }
         }
       } else if (shape.kind === "annotation" && shape.fromPrice !== undefined) {
+        // Evidence pills are secondary; on a phone they crowd out the levels.
+        if (compact) continue;
         const x = xAt(shape.fromIndex);
         const y = yAt(shape.fromPrice);
         if (x === null || y === null) continue;
@@ -639,10 +675,12 @@ export function ChartDrawings({
         ctx.fill();
         ctx.globalAlpha = 1;
         if (shape.label) {
+          const labelY = y + (down ? 26 : -26);
           pillLabels.push({
             text: shape.label,
             x,
-            y: y + (down ? 26 : -26),
+            y: labelY,
+            anchorY: labelY,
             color: shape.color,
             align: "center",
           });

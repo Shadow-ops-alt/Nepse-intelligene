@@ -59,6 +59,8 @@ export interface TradeLevelPlan {
   /** Analytics system that produced the setup (chart-pattern, smc, …). */
   system: string;
   name: string;
+  /** Chart-pattern type when the plan came from one, e.g. "double-bottom". */
+  patternType?: string;
   side: TradeLevelSide;
   status: TradeLevelStatus;
   confidence: number;
@@ -664,6 +666,7 @@ function baseFromChartPattern(
     source: "pattern",
     system: "chart-pattern",
     name: pattern.name,
+    patternType: pattern.type,
     side,
     status: pattern.status === "confirmed" ? "confirmed" : "forming",
     confidence: Math.round(pattern.confidence * 100),
@@ -811,6 +814,7 @@ function baseFromSetup(
     source: "setup",
     system: setup.system,
     name: setup.label,
+    ...(setup.patternType ? { patternType: setup.patternType } : {}),
     side: buy ? "buy" : "sell",
     status: setup.status,
     confidence: setup.confidence,

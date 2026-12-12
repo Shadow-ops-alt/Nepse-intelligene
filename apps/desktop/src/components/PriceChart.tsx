@@ -790,7 +790,16 @@ export function PriceChart({
         "bull-pennant",
         "bear-pennant",
       ]);
-      for (const pattern of chartPatterns.slice(-1)) {
+      // When the trade overlay is active it owns the setup description: outline
+      // only the pattern that produced that plan, never a different formation.
+      const outlinePatterns = tradeOverlayActive
+        ? activeTradeLevel?.patternType
+          ? chartPatterns
+              .filter((pattern) => pattern.type === activeTradeLevel.patternType)
+              .slice(-1)
+          : []
+        : chartPatterns.slice(-1);
+      for (const pattern of outlinePatterns) {
         const color =
           pattern.bias === "bullish"
             ? palette.up
@@ -992,6 +1001,7 @@ export function PriceChart({
     chartPatterns,
     smc,
     tradeOverlayActive,
+    activeTradeLevel,
   ]);
 
   // Multi-candle patterns: shade the two or three candles that together form
@@ -1084,7 +1094,7 @@ export function PriceChart({
         });
       }
     }
-    if (analysis.includes("patterns")) {
+    if (!tradeOverlayActive && analysis.includes("patterns")) {
       for (const pattern of chartPatterns.slice(-1)) {
         list.push({
           time: dates[pattern.endIndex] as Time,
@@ -1128,6 +1138,7 @@ export function PriceChart({
     chartPatterns,
     smc,
     palette,
+    tradeOverlayActive,
   ]);
 
   const markersByDay = useMemo(() => {
@@ -2309,12 +2320,14 @@ export function PriceChart({
               Wyckoff <strong>{wyckoff.phase}</strong>
             </span>
           )}
-          {analysis.includes("patterns") && chartPatterns.length > 0 && (
-            <span className="legend-item">
-              {chartPatterns.at(-1)!.name}{" "}
-              <strong>{chartPatterns.at(-1)!.status}</strong>
-            </span>
-          )}
+          {!tradeOverlayActive &&
+            analysis.includes("patterns") &&
+            chartPatterns.length > 0 && (
+              <span className="legend-item">
+                {chartPatterns.at(-1)!.name}{" "}
+                <strong>{chartPatterns.at(-1)!.status}</strong>
+              </span>
+            )}
           {showTradeLevels && activeTradeLevel && (
             <>
               <span

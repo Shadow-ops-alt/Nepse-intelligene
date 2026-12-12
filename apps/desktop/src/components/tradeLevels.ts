@@ -135,7 +135,9 @@ export function tradeLevelShapes(
       color: buy ? palette.fvg : palette.down,
       alpha: 0.16,
       label: buy ? "Demand Zone (Buy Zone)" : "Supply Zone (Sell Zone)",
+      compactLabel: buy ? "Demand (Buy)" : "Supply (Sell)",
       labelStyle: "pill",
+      labelSide: "end",
     },
   ];
 
@@ -151,8 +153,9 @@ export function tradeLevelShapes(
     label: buy
       ? `Auto BUY Entry (Long) @ ${plan.entry.toFixed(2)}`
       : `Auto SELL Entry (Short) @ ${plan.entry.toFixed(2)}`,
+    compactLabel: `${buy ? "BUY" : "SELL"} @ ${plan.entry.toFixed(2)}`,
     labelStyle: "pill",
-    labelSide: "start",
+    labelSide: "end",
   });
 
   shapes.push({
@@ -166,8 +169,9 @@ export function tradeLevelShapes(
     width: 1.5,
     color: stopColour,
     label: `${stopHit ? "Stop Loss Hit" : "Stop Loss"} @ ${plan.stop.toFixed(2)} (${signedPercent(plan.stop, plan.entry)})`,
+    compactLabel: `${stopHit ? "Stop Hit" : "Stop Loss"} @ ${plan.stop.toFixed(2)}`,
     labelStyle: "pill",
-    labelSide: "start",
+    labelSide: "end",
   });
 
   // Draw the furthest target first so TP1's line and label sit on top.
