@@ -1763,6 +1763,139 @@ label.checkbox {
   gap: 5px;
 }
 
+.chart-legend .setup-legend,
+.chart-legend .setup-trend {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.chart-legend .setup-trend {
+  font-weight: 600;
+}
+
+/* Trade result read from the stored bars: a small corner card on desktop and a
+   one-line strip at phone width. It never intercepts chart gestures. */
+.trade-result-card {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 180px;
+  max-width: 250px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.trade-result-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+}
+
+.trade-result-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.trade-result-horizon {
+  white-space: nowrap;
+}
+
+.trade-result-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.trade-result-line strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.trade-result-hit .trade-result-line,
+.trade-result-hit .trade-result-check {
+  color: var(--up);
+}
+
+.trade-result-stopped .trade-result-line,
+.trade-result-stopped .trade-result-check {
+  color: var(--down);
+}
+
+.trade-result-open .trade-result-line,
+.trade-result-waiting .trade-result-line {
+  color: var(--text-muted);
+}
+
+.trade-result-profit {
+  color: var(--up);
+  font-weight: 600;
+}
+
+.trade-result-loss {
+  color: var(--down);
+  font-weight: 600;
+}
+
+.trade-result-neutral {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.trade-result-check {
+  font-weight: 700;
+}
+
+.trade-result-meta {
+  font-size: 10.5px;
+}
+
+@media (max-width: 600px) {
+  .trade-result-card {
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    min-width: 0;
+    max-width: none;
+    padding: 4px 7px;
+    border-radius: var(--radius-xs);
+    font-size: 10.5px;
+  }
+
+  .trade-result-head,
+  .trade-result-meta {
+    display: none;
+  }
+
+  .trade-result-line {
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .trade-result-line > span {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+
 .chart-stage {
   position: relative;
   width: 100%;

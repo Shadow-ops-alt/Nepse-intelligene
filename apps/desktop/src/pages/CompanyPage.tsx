@@ -552,6 +552,7 @@ export function CompanyPage({
                   defaultAnalysis={COMPANY_ANALYSIS}
                   markers={markers}
                   drawingKey={`equity:${symbol}`}
+                  tradeLevels="on"
                   onSnapshot={snapToJournal}
                 />
               ) : (

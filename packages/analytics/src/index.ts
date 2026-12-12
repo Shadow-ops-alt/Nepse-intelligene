@@ -9,6 +9,7 @@ export * from "./heikin";
 export * from "./indicators";
 export * from "./chartPatterns";
 export * from "./smc";
+export * from "./tradeLevels";
 export * from "./wyckoff";
 export * from "./timeframes";
 export * from "./setupHistory";
