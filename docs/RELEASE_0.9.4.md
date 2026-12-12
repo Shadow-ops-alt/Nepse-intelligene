@@ -5,9 +5,9 @@ Release date: 12 December 2026
 ## Highlights
 
 ### Auto trade levels on every company chart
-- Each company chart now detects the latest actionable setup and draws the
-  trade on the price axis: **entry**, **stop-loss**, **target 1 / exit** and
-  **target 2** when the setup has one.
+- Each company chart — and the NEPSE index chart when a setup exists — now
+  detects the latest actionable setup and draws the trade on the price axis:
+  **entry**, **stop-loss**, **target 1 / exit**, **TP2** and **TP3**.
 - A translucent **red risk zone** runs from entry to stop; a translucent
   **green reward zone** runs from entry to target. Both extend to the right
   edge so the geometry stays visible while price moves.
@@ -37,6 +37,12 @@ Release date: 12 December 2026
   sweeps, premium/discount OTE, Wyckoff, VSA, trendlines, support/resistance,
   supply/demand, breakout/retest, candle+volume, divergence, momentum and
   confluence.
+- Not yet detected as named chart patterns: rectangles/range boxes, diamonds,
+  island reversals, three-drives, harmonic patterns, Elliott-wave counts, VCP
+  contractions, breakaway/runaway/exhaustion gap classification, and
+  volume-profile setups. Channels are covered indirectly through the trendline
+  engine. These are the next pattern-library increment; the overlay already
+  draws levels for every setup the app does detect.
 
 ## Verification
 - `pnpm typecheck`, `pnpm test` and `pnpm build:web`.
