@@ -1782,9 +1782,19 @@ export function PriceChart({
 
   useEffect(() => {
     if (!handles) return;
-    handles.chart.priceScale("right").applyOptions({
-      mode: logScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
-    });
+    // A chart can be removed between the render that produced `handles` and
+    // this passive effect (the Market page remounts its chart when history
+    // changes). Asking a removed chart for its right scale throws in
+    // lightweight-charts, so guard the no-pane case.
+    if (handles.chart.panes().length === 0) return;
+    try {
+      handles.chart.priceScale("right").applyOptions({
+        mode: logScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+      });
+    } catch {
+      // The chart was disposed by a newer instance; the next handles value
+      // will apply the mode to the live chart.
+    }
   }, [handles, logScale]);
 
   /**
