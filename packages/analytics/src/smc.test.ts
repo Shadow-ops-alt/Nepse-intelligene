@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "@stock/core";
-import { analyzeSmc } from "./smc";
+import { analyzeSmc, smartMoneyRead } from "./smc";
 
 function dayString(offset: number, start = "2025-01-01"): string {
   const base = Date.parse(`${start}T00:00:00Z`);
@@ -137,5 +137,42 @@ describe("SMC / ICT detection", () => {
     const analysis = analyzeSmc(candles, { lookback: 60 });
     expect(Array.isArray(analysis.structure)).toBe(true);
     expect(analysis.structure.some((event) => event.type === "BOS")).toBe(true);
+  });
+});
+
+describe("smartMoneyRead", () => {
+  it("needs enough candles to form a read", () => {
+    expect(smartMoneyRead(pathSeries([[0, 100], [10, 101]]))).toBeNull();
+  });
+
+  it("puts the buy target at or below and the sell target at or above the close", () => {
+    const candles = pathSeries([
+      [0, 100],
+      [30, 120],
+      [60, 112],
+    ]);
+    const close = candles.at(-1)!.close;
+    const analysis = analyzeSmc(candles, { lookback: 80, rangeLookback: 80 });
+    const read = smartMoneyRead(candles, analysis);
+    expect(read).not.toBeNull();
+    expect(read!.buyTarget).toBeLessThanOrEqual(close);
+    expect(read!.sellTarget).toBeGreaterThanOrEqual(close);
+    expect(read!.buyZone.low).toBeLessThanOrEqual(read!.buyZone.high);
+    expect(read!.sellZone.low).toBeLessThanOrEqual(read!.sellZone.high);
+    expect(["High", "Medium", "Low", "None"]).toContain(read!.level);
+    expect(["buy", "sell", "neutral"]).toContain(read!.bias);
+  });
+
+  it("falls back to an ATR band when there is no structural level", () => {
+    const candles = Array.from({ length: 20 }, (_, index) =>
+      bar(dayString(index), 100, 100, 100, 100),
+    );
+    const read = smartMoneyRead(candles);
+    expect(read).not.toBeNull();
+    expect(read!.level).toBe("None");
+    expect(read!.buyBasis).toBe("ATR volatility band");
+    expect(read!.sellBasis).toBe("ATR volatility band");
+    expect(read!.buyTarget).toBeLessThan(100);
+    expect(read!.sellTarget).toBeGreaterThan(100);
   });
 });
