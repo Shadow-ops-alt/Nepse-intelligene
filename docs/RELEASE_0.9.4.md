@@ -59,3 +59,11 @@ Release date: 12 December 2026
 - Pattern detection uses confirmed fractal pivots; forming patterns can
   repaint as new sessions arrive.
 - The free unofficial feed and unsigned development builds remain as before.
+
+## Downloads
+
+| Asset | Size | SHA-256 |
+|---|---:|---|
+| `NEPSE-Terminal-0.9.4-x64-setup.exe` | 143,530,382 B | `4569cddf3c6fae9c2900e754440eddc7ea6af337884c9b9ad565f717fba9adc4` |
+| `NEPSE-Terminal-0.9.4-standalone.apk` | 12,125,342 B | `a68c5af3b0459eae99e382d044914fa24d4bdea2f5e46fe3afad40bd356895cc` |
+| `NEPSE-Terminal-0.9.4-mobile-pack.zip` | 11,460,381 B | `fa5fe25d09691c30e63c3ed39d516626f4faefff4e5de2fd457098f4ac99bafc` |
