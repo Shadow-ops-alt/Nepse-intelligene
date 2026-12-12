@@ -23,5 +23,8 @@ Release date: 12 December 2026
 
 ## Downloads
 
-The installer, APK and mobile pack are attached to this release. See the
-SHA-256 values below after the assets are uploaded.
+| Asset | Size | SHA-256 |
+|---|---:|---|
+| `NEPSE-Terminal-0.9.5-x64-setup.exe` | 143,530,147 B | `56cc773bfd6a988d815a5e4b2eb486def531d01c951cfc73a7c3525f7008eb77` |
+| `NEPSE-Terminal-0.9.5-standalone.apk` | 12,125,342 B | `83b4d46f3e0ee2d21c92dd5d0d7c5be76f88b4efb1ae110dec778d2cb2cbbac6` |
+| `NEPSE-Terminal-0.9.5-mobile-pack.zip` | 11,460,313 B | `0551c7d18eb160624edb7ec11721af7105c1dbae6d73fc79eef405a1b3f35ab3` |
