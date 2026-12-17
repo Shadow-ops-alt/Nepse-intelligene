@@ -61,6 +61,9 @@ import { SectorRotationPage } from "./pages/SectorRotationPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { SignalsPage } from "./pages/SignalsPage";
 import { IntelligencePage } from "./pages/IntelligencePage";
+import { OrderFlowPage } from "./pages/OrderFlowPage";
+import { AutoWatchlistsPage } from "./pages/AutoWatchlistsPage";
+import { PatternLibraryPage } from "./pages/PatternLibraryPage";
 import { parseIntelligenceRoute } from "./intelligence/routes";
 import { MobileNav, type MobileNavExtra } from "./components/MobileNav";
 import { ExplorePage } from "./pages/ExplorePage";
@@ -125,6 +128,22 @@ const RESEARCH: NavItem[] = [
     key: "",
   },
   {
+    path: "/order-flow",
+    label: "Order flow",
+    title: "Order flow & corporate scanner",
+    crumb: "EOD pressure proxy, floorsheet/broker activity, corporate actions and IPO scanner",
+    icon: Icon.Data,
+    key: "",
+  },
+  {
+    path: "/auto-watchlists",
+    label: "Auto watchlists",
+    title: "Auto watchlists",
+    crumb: "Rule-generated BUY/SELL, breakout, swing, fundamental, dividend and high-risk lists",
+    icon: Icon.Watchlist,
+    key: "",
+  },
+  {
     path: "/market",
     label: "Market",
     title: "Market overview",
@@ -177,6 +196,14 @@ const RESEARCH: NavItem[] = [
     label: "Chart patterns",
     title: "Chart pattern scanner",
     crumb: "W, M, head and shoulders, triangles, wedges, flags and cups across the liquid universe",
+    icon: Icon.Candles,
+    key: "",
+  },
+  {
+    path: "/pattern-library",
+    label: "Pattern library",
+    title: "Pattern library",
+    crumb: "45 detected chart patterns, gaps, status, entry/stop/target and the client's full catalogue",
     icon: Icon.Candles,
     key: "",
   },
@@ -539,6 +566,9 @@ export function App() {
   const mobileExtras = useMemo<MobileNavExtra[]>(() => {
     const meta: Array<{ path: string; icon: keyof typeof Icon }> = [
       { path: "/intelligence", icon: "Intelligence" },
+      { path: "/order-flow", icon: "Data" },
+      { path: "/auto-watchlists", icon: "Watchlist" },
+      { path: "/pattern-library", icon: "Candles" },
       { path: "/signals", icon: "ArrowUp" },
       { path: "/rrg", icon: "Sigma" },
       { path: "/sector-rotation", icon: "Companies" },
@@ -637,6 +667,12 @@ export function App() {
         companies={companiesState.data?.companies ?? []}
       />
     );
+  } else if (page === "order-flow") {
+    content = <OrderFlowPage onOpenSymbol={openSymbol} />;
+  } else if (page === "pattern-library") {
+    content = <PatternLibraryPage onOpenSymbol={openSymbol} />;
+  } else if (page === "auto-watchlists") {
+    content = <AutoWatchlistsPage onOpenSymbol={openSymbol} />;
   } else if (page === "screens") {
     content = (
       <TechnicalScreensPage

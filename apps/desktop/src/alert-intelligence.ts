@@ -381,6 +381,13 @@ export const ALERT_TYPE_CATALOGUE: readonly AlertTypeInfo[] = [
 
   // --- fundamental ----------------------------------------------------------
   {
+    type: "fundamental-change",
+    category: "fundamental",
+    label: "Fundamental change",
+    description: "A stored metric changed between the last two fundamental snapshots.",
+    aliases: ["fundamental-change", "fundamental-update", "fundamental-alert"],
+  },
+  {
     type: "eps-up",
     category: "fundamental",
     label: "EPS up",

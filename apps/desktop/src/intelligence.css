@@ -2199,3 +2199,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.intel-wl-more {
+  margin-top: 8px;
+  padding: 4px 0;
+  font-size: 11.5px;
+  font-weight: 600;
+}

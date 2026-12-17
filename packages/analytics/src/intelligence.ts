@@ -3028,8 +3028,13 @@ export function buildSetupAlerts(
     ].filter((part): part is string => part !== null);
     alerts.push({
       id: `setup-${symbol}-${slug(setup.label)}-${row.date ?? "session"}`,
-      category: "signal",
-      type: "setup",
+      category: setup.side === "neutral" ? "signal" : "trade",
+      type:
+        setup.side === "buy"
+          ? "trade-buy"
+          : setup.side === "sell"
+            ? "trade-sell"
+            : "setup",
       symbol,
       title: `${symbol}: ${setup.label} (${setup.status})`,
       detail: details.join(" · "),
@@ -3068,10 +3073,16 @@ export function buildTradeResultAlerts(
           ? "target"
           : `T${plan.hitTargetIndex + 1}`;
       const level = plan.targets[plan.hitTargetIndex ?? 0];
+      const hitIndex = plan.hitTargetIndex ?? 0;
       alerts.push({
         id: `trade-${symbol}-${slug(plan.planId)}-target-hit`,
         category: "trade",
-        type: "target-hit",
+        type:
+          hitIndex <= 0
+            ? "trade-tp1-hit"
+            : hitIndex === 1
+              ? "trade-tp2-hit"
+              : "trade-tp3-hit",
         symbol,
         title: `${symbol}: ${targetLabel} reached after ${plan.name} trigger`,
         detail: `Stored bars reached ${targetLabel} at NPR ${roundNumber(plan.exitPrice ?? level ?? null) ?? "—"} from entry NPR ${roundNumber(plan.entry)} (${plan.side} plan); result profit ${plan.profitPercent === null ? "unavailable" : `${roundNumber(plan.profitPercent)}%`}. Derived from setup geometry, not advice.`,
@@ -3082,7 +3093,7 @@ export function buildTradeResultAlerts(
       alerts.push({
         id: `trade-${symbol}-${slug(plan.planId)}-stopped`,
         category: "trade",
-        type: "stop-hit",
+        type: "trade-stop-hit",
         symbol,
         title: `${symbol}: stop hit after ${plan.name} trigger`,
         detail: `Stored bars reached the stop at NPR ${roundNumber(plan.exitPrice ?? plan.stop) ?? roundNumber(plan.stop)} from entry NPR ${roundNumber(plan.entry)} (${plan.side} plan); setup invalidated. Derived from setup geometry, not advice.`,
@@ -3114,6 +3125,17 @@ export interface CorporateLedgerAlertFact {
   shares?: number | null;
   notes?: string | null;
   createdAt?: string | null;
+}
+
+/** Canonical alert slug for a corporate action label. */
+function corporateAlertType(label: string): string {
+  const normalized = label.toLowerCase();
+  if (normalized.includes("cash dividend")) return "cash-dividend";
+  if (normalized.includes("bonus")) return "bonus-share";
+  if (normalized.includes("right")) return "right-share";
+  if (normalized === "agm") return "agm";
+  if (normalized.includes("book closure")) return "book-closure";
+  return slug(label);
 }
 
 function corporateLabel(type: string): string {
@@ -3149,7 +3171,7 @@ export function buildCorporateAlerts(input: {
     const exDate = action.exDate ?? null;
     if (reference && exDate && exDate < reference) continue;
     const label = corporateLabel(action.type);
-    const typeSlug = slug(action.type);
+    const typeSlug = corporateAlertType(label);
     const parts = [
       action.ratio ? `ratio ${action.ratio}` : null,
       action.value !== undefined && action.value !== null
@@ -3177,7 +3199,7 @@ export function buildCorporateAlerts(input: {
     if (reference && exDate && exDate < reference) continue;
     if (!exDate && !entry.createdAt) continue;
     const label = corporateLabel(entry.kind);
-    const typeSlug = slug(entry.kind);
+    const typeSlug = corporateAlertType(label);
     const parts = [
       entry.amount !== null && entry.amount !== undefined
         ? `amount ${roundNumber(entry.amount)}`
@@ -3272,7 +3294,7 @@ export function buildRiskAlerts(
     alerts.push({
       id: `risk-${symbol}-${row.date ?? "session"}`,
       category: "risk",
-      type: "risk-flag",
+      type: "risk-high",
       symbol,
       title: `${symbol}: high risk score${isNum(row.riskScore) ? ` (${row.riskScore}/100)` : ""}`,
       detail: [
@@ -3303,7 +3325,15 @@ export function buildMarketAlerts(input: {
     alerts.push({
       id: `psychology-${input.psychology.state.toLowerCase()}-${date ?? "session"}`,
       category: "psychology",
-      type: "psychology",
+      type:
+        input.psychology.state === "Panic"
+          ? "panic-selling"
+          : input.psychology.state === "Fear"
+            ? "fear"
+            : input.psychology.state === "Greed" ||
+                input.psychology.state === "Euphoria"
+              ? "greed"
+              : "sentiment-reversal",
       symbol: null,
       title: `Market psychology: ${input.psychology.state}${isNum(input.psychology.score) ? ` (${input.psychology.score}/100)` : ""}`,
       detail: input.psychology.label,

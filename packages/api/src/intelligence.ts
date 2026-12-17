@@ -823,6 +823,33 @@ function uniqueTargets(values: readonly (number | null | undefined)[]): number[]
   return out.slice(0, 3);
 }
 
+function appendProjectionTarget(
+  entry: number,
+  stop: number,
+  side: "buy" | "sell",
+  targets: number[],
+  bases: string[],
+): void {
+  // The client's cards show TP1/TP2/TP3. Engine/card setups often carry two
+  // targets; extend the ladder with the first R multiple beyond the last
+  // stored target and label its derivation. No target is fabricated without
+  // the entry/stop risk it comes from.
+  if (targets.length === 0 || targets.length >= 3) return;
+  const risk = Math.abs(entry - stop);
+  if (!(risk > 0)) return;
+  const direction = side === "buy" ? 1 : -1;
+  const last = targets[targets.length - 1]!;
+  for (const multiple of [3.5, 5, 7]) {
+    const candidate = roundNumber(entry + direction * multiple * risk);
+    if (candidate === null) continue;
+    const beyond = direction > 0 ? candidate > last : candidate < last;
+    if (!beyond || targets.includes(candidate)) continue;
+    targets.push(candidate);
+    bases.push(`${multiple}R projection`);
+    return;
+  }
+}
+
 function setupFactFromCard(
   setup: NonNullable<StocksProCard["setup"]>,
   deskRow: SignalDeskRow | null,
@@ -835,6 +862,7 @@ function setupFactFromCard(
         ? "Detected setup target"
         : "2× target-1 extension",
   );
+  appendProjectionTarget(setup.entry, setup.stop, setup.side, targets, targetBases);
   return {
     label: setup.label,
     status: setup.status,

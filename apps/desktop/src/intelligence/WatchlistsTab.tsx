@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Badge, Card, EmptyState, Notice } from "../components/ui";
 import type { IntelligenceWatchlist } from "./types";
 
@@ -30,50 +31,12 @@ export function WatchlistsTab({
       ) : (
         <div className="intel-wl-grid">
           {watchlists.map((watchlist) => (
-            <Card
+            <WatchlistCard
               key={watchlist.id}
-              title={watchlist.title}
-              subtitle={watchlist.description}
-              action={
-                <Badge tone="neutral">
-                  {watchlist.symbols.length} symbol
-                  {watchlist.symbols.length === 1 ? "" : "s"}
-                </Badge>
-              }
-            >
-              {watchlist.symbols.length === 0 ? (
-                <p className="intel-muted small intel-wl-empty">
-                  No symbols currently qualify for this list.
-                </p>
-              ) : (
-                <div className="intel-wl-chips">
-                  {watchlist.symbols.map((symbol, index) => (
-                    <span
-                      className="intel-wl-chip"
-                      key={`${symbol}-${index}`}
-                    >
-                      <button
-                        type="button"
-                        className="intel-wl-symbol"
-                        title={`Open stock detail for ${symbol}`}
-                        onClick={() => onSelectStock(symbol)}
-                      >
-                        {symbol}
-                      </button>
-                      <button
-                        type="button"
-                        className="intel-wl-open"
-                        title={`Open chart for ${symbol}`}
-                        aria-label={`Open chart for ${symbol}`}
-                        onClick={() => onOpenSymbol(symbol)}
-                      >
-                        Open chart
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </Card>
+              watchlist={watchlist}
+              onSelectStock={onSelectStock}
+              onOpenSymbol={onOpenSymbol}
+            />
           ))}
         </div>
       )}
@@ -84,5 +47,79 @@ export function WatchlistsTab({
         chart.
       </p>
     </div>
+  );
+}
+
+
+/** Collapsed by default so a 196-name list does not swallow the page. */
+function WatchlistCard({
+  watchlist,
+  onSelectStock,
+  onOpenSymbol,
+}: {
+  watchlist: IntelligenceWatchlist;
+  onSelectStock: (symbol: string) => void;
+  onOpenSymbol: (symbol: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const cap = 12;
+  const shown = expanded
+    ? watchlist.symbols
+    : watchlist.symbols.slice(0, cap);
+  const hidden = watchlist.symbols.length - shown.length;
+  return (
+    <Card
+      title={watchlist.title}
+      subtitle={watchlist.description}
+      action={
+        <Badge tone="neutral">
+          {watchlist.symbols.length} symbol
+          {watchlist.symbols.length === 1 ? "" : "s"}
+        </Badge>
+      }
+    >
+      {watchlist.symbols.length === 0 ? (
+        <p className="intel-muted small intel-wl-empty">
+          No symbols currently qualify for this list.
+        </p>
+      ) : (
+        <>
+          <div className="intel-wl-chips">
+            {shown.map((symbol, index) => (
+              <span className="intel-wl-chip" key={`${symbol}-${index}`}>
+                <button
+                  type="button"
+                  className="intel-wl-symbol"
+                  title={`Open stock detail for ${symbol}`}
+                  onClick={() => onSelectStock(symbol)}
+                >
+                  {symbol}
+                </button>
+                <button
+                  type="button"
+                  className="intel-wl-open"
+                  title={`Open chart for ${symbol}`}
+                  aria-label={`Open chart for ${symbol}`}
+                  onClick={() => onOpenSymbol(symbol)}
+                >
+                  Open chart
+                </button>
+              </span>
+            ))}
+          </div>
+          {watchlist.symbols.length > cap && (
+            <button
+              type="button"
+              className="intel-wl-more linklike"
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {expanded
+                ? "Show fewer"
+                : `Show all ${watchlist.symbols.length} symbols${hidden > 0 ? ` (+${hidden})` : ""}`}
+            </button>
+          )}
+        </>
+      )}
+    </Card>
   );
 }

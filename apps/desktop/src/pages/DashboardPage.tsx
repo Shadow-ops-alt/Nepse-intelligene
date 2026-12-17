@@ -295,12 +295,30 @@ export function DashboardPage({
       subtitle: "Rule-based setups, screens and levels from the last stored session.",
       tiles: [
         {
+          title: "AI Intelligence",
+          description: "Rule-based AI PRO read, top stocks, risk and learning",
+          path: "/intelligence",
+          icon: "Intelligence",
+          primary: true,
+        },
+        {
           title: "Stocks Pro",
           description: "Full signal board and market leaders",
           path: "/stocks-pro",
           icon: "Alert",
           count: stats.activeRows.length,
-          primary: true,
+        },
+        {
+          title: "Order flow",
+          description: "EOD pressure proxy, large trades and corporate scanner",
+          path: "/order-flow",
+          icon: "Data",
+        },
+        {
+          title: "Auto watchlists",
+          description: "Best BUY/SELL, breakout, swing and sector lists",
+          path: "/auto-watchlists",
+          icon: "Watchlist",
         },
         {
           title: "Signals",
@@ -331,6 +349,13 @@ export function DashboardPage({
                 title: "Chart patterns",
                 description: "W, M, head and shoulders, triangles and flags",
                 path: "/chart-patterns",
+                icon: "Candles" as const,
+                count: stats.patterns,
+              },
+              {
+                title: "Pattern library",
+                description: "45 patterns with entry, stop and target",
+                path: "/pattern-library",
                 icon: "Candles" as const,
                 count: stats.patterns,
               },

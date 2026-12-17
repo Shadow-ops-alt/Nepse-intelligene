@@ -807,8 +807,8 @@ describe("alerts", () => {
     ]);
     expect(setupAlerts).toHaveLength(1);
     expect(setupAlerts[0]).toMatchObject({
-      category: "signal",
-      type: "setup",
+      category: "trade",
+      type: "trade-buy",
       symbol: "NABIL",
       date: "2026-11-13",
       tone: "good",
@@ -844,8 +844,9 @@ describe("alerts", () => {
       referenceDate: "2026-11-13",
     });
     expect(corporate.map((alert) => alert.type)).toEqual(
-      expect.arrayContaining(["cashdividend", "rightshare", "ledger-dividend"]),
+      expect.arrayContaining(["cash-dividend", "right-share"]),
     );
+    expect(corporate).toHaveLength(3);
     expect(corporate.some((alert) => alert.date === "2026-01-01")).toBe(false);
     expect(corporate.every((alert) => alert.category === "corporate")).toBe(true);
   });
@@ -896,7 +897,7 @@ describe("alerts", () => {
       },
     ]);
     expect(alerts).toHaveLength(2);
-    expect(alerts.map((alert) => alert.type)).toEqual(["target-hit", "stop-hit"]);
+    expect(alerts.map((alert) => alert.type)).toEqual(["trade-tp1-hit", "trade-stop-hit"]);
     expect(alerts[1]).toMatchObject({ tone: "bad", date: "2026-11-13" });
   });
 
