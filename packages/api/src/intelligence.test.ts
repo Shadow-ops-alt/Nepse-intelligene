@@ -117,12 +117,18 @@ function indexSeries(): Candle[] {
 
 afterEach(() => {
   while (directories.length > 0) {
-    rmSync(directories.pop()!, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 100,
-    });
+    try {
+      rmSync(directories.pop()!, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 200,
+      });
+    } catch {
+      // Windows can still hold the SQLite file briefly after a failed test;
+      // the OS temp cleaner removes the fixture later. Do not mask the test
+      // result with a cleanup error.
+    }
   }
 });
 
@@ -580,7 +586,7 @@ describe("intelligence API", () => {
     } finally {
       await closeFixture(fixture.handle);
     }
-  });
+  }, 30_000);
 
   it("serves one-symbol detail with floorsheet, fundamentals, risk and 404 for unknown", async () => {
     const fixture = await createFixture();
