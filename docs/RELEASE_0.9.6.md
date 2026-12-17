@@ -145,3 +145,11 @@ corporate actions. It is not a forecast or advice.
   money, fundamentals, risk, valuation, invalidation, 3–10 day horizon).
 - These scores and levels are rule-based geometry/statistics over stored EOD
   data, not predictions or investment advice.
+
+## Downloads
+
+| Asset | Size | SHA-256 |
+|---|---:|---|
+| `NEPSE-Terminal-0.9.6-x64-setup.exe` | 143,626,434 B | `bce83d5f33162a9bcf91a56a93f3e213185dec6f67bc20ffd91ea048c75c5c8f` |
+| `NEPSE-Terminal-0.9.6-standalone.apk` | 12,162,359 B | `d1a845ee3a45718200fe9a41067fb6b6d843c5cab54791b237846298d87932db` |
+| `NEPSE-Terminal-0.9.6-mobile-pack.zip` | 11,431,858 B | `8874bb4a22f51378ea26538e570586fca853e774d4812983a237101c9465b26b` |
