@@ -67,6 +67,11 @@ import { computeSetupScan, type SetupScanResult } from "./setups";
 import { buildStocksPro } from "./stocksPro";
 import { createIntelligenceService } from "./intelligence";
 import { createFundamentalsIntelligenceService } from "./fundamentalsIntelligence";
+import { createDecisionIntelligenceService } from "./decisionIntelligence";
+import {
+  createNewsIntelligenceService,
+  parseNewsQuery,
+} from "./newsIntelligence";
 
 export interface ApiConfig {
   dbPath: string;
@@ -1502,6 +1507,25 @@ export function createApiServer(config: ApiConfig): ApiHandle {
   const fundamentalsIntelligence = createFundamentalsIntelligenceService({
     store,
     providerId,
+  });
+
+  // Decision Board / detail composes the cached Intelligence universe with the
+  // pure decision, smart-money, base-pattern, reversal and chart-strategy
+  // detectors over stored EOD candles (cached by provider + data version).
+  const decisionIntelligence = createDecisionIntelligenceService({
+    store,
+    providerId,
+    intelligence,
+    fundamentals: fundamentalsIntelligence,
+  });
+
+  // News Intelligence reuses the existing company-events CSV reader and the
+  // stored news / corporate-action / IPO snapshots (cached by provider +
+  // data version + events-file identity).
+  const newsIntelligence = createNewsIntelligenceService({
+    store,
+    providerId,
+    readCompanyEvents,
   });
 
   const server = createServer((request, response) => {
@@ -2949,6 +2973,51 @@ export function createApiServer(config: ApiConfig): ApiHandle {
             return;
           }
           sendJson(response, 200, detail);
+          return;
+        }
+
+        if (request.method === "GET" && url.pathname === "/api/intelligence/board") {
+          const namespace = url.searchParams.get("provider") ?? providerId;
+          const board = await decisionIntelligence.getBoard(namespace);
+          sendJson(response, 200, board);
+          return;
+        }
+
+        if (
+          request.method === "GET" &&
+          url.pathname === "/api/intelligence/decision"
+        ) {
+          const symbol = (url.searchParams.get("symbol") ?? "").trim().toUpperCase();
+          if (!symbol) {
+            sendJson(response, 400, { error: "symbol is required" });
+            return;
+          }
+          const namespace = url.searchParams.get("provider") ?? providerId;
+          const detail = await decisionIntelligence.getDecisionDetail(
+            namespace,
+            symbol,
+          );
+          if (!detail) {
+            sendJson(response, 404, {
+              providerId: namespace,
+              symbol,
+              error: "symbol is not an active equity in the stored universe",
+            });
+            return;
+          }
+          sendJson(response, 200, detail);
+          return;
+        }
+
+        if (request.method === "GET" && url.pathname === "/api/intelligence/news") {
+          const parsed = parseNewsQuery(url.searchParams);
+          if ("error" in parsed) {
+            sendJson(response, 400, { error: parsed.error });
+            return;
+          }
+          const namespace = url.searchParams.get("provider") ?? providerId;
+          const news = await newsIntelligence.getNews(namespace, parsed.query);
+          sendJson(response, 200, news);
           return;
         }
 
