@@ -22,3 +22,4 @@ export * from "./backtest";
 export * from "./screens";
 export * from "./keyLevels";
 export * from "./rrg";
+export * from "./intelligence";

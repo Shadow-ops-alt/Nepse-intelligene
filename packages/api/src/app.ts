@@ -65,6 +65,7 @@ import {
 } from "./signalDesk";
 import { computeSetupScan, type SetupScanResult } from "./setups";
 import { buildStocksPro } from "./stocksPro";
+import { createIntelligenceService } from "./intelligence";
 
 export interface ApiConfig {
   dbPath: string;
@@ -1486,6 +1487,15 @@ export function createApiServer(config: ApiConfig): ApiHandle {
     return { result: await work, screener };
   };
 
+  // Rule-based AI Intelligence derives from the same cached screener / stocks
+  // pro passes and is keyed by provider + data version.
+  const intelligence = createIntelligenceService({
+    store,
+    providerId,
+    screenerData: (namespace) => screenerData(namespace),
+    signalDeskData: (namespace, options) => signalDeskData(namespace, options),
+  });
+
   const server = createServer((request, response) => {
     void (async () => {
       const url = new URL(
@@ -2865,6 +2875,36 @@ export function createApiServer(config: ApiConfig): ApiHandle {
               result.scanned,
             ),
           });
+          return;
+        }
+
+        if (request.method === "GET" && url.pathname === "/api/intelligence") {
+          const namespace = url.searchParams.get("provider") ?? providerId;
+          const overview = await intelligence.getOverview(namespace);
+          sendJson(response, 200, overview);
+          return;
+        }
+
+        if (
+          request.method === "GET" &&
+          url.pathname === "/api/intelligence/stock"
+        ) {
+          const symbol = (url.searchParams.get("symbol") ?? "").trim().toUpperCase();
+          if (!symbol) {
+            sendJson(response, 400, { error: "symbol is required" });
+            return;
+          }
+          const namespace = url.searchParams.get("provider") ?? providerId;
+          const detail = await intelligence.getStockDetail(namespace, symbol);
+          if (!detail) {
+            sendJson(response, 404, {
+              providerId: namespace,
+              symbol,
+              error: "symbol is not in the stored universe",
+            });
+            return;
+          }
+          sendJson(response, 200, detail);
           return;
         }
 
