@@ -18,6 +18,7 @@ import {
   type Time,
 } from "lightweight-charts";
 import {
+  CHART_STRATEGY_IDS,
   adx,
   analyzeSmc,
   analyzeWyckoff,
@@ -26,7 +27,9 @@ import {
   bollinger,
   cci,
   cmf,
+  detectBasePatterns,
   detectChartPatterns,
+  detectChartStrategies,
   detectTradeLevels,
   divergences,
   donchian,
@@ -55,6 +58,9 @@ import {
   volumeProfile,
   williamsR,
   OSCILLATORS,
+  type BasePatternHit,
+  type ChartStrategyConfluence,
+  type ChartStrategyId,
   type IndicatorSeries,
   type OscillatorId,
   type TradeLevelPlan,
@@ -74,6 +80,15 @@ import {
   tradeLevelShapes,
   tradeLevelTrendLabel,
 } from "./tradeLevels";
+import {
+  basePatternKey,
+  basePatternZoneShapes,
+  matchBasePattern,
+  strategyDisplayLabel,
+  strategyEvidenceKinds,
+  strategyLevelShapes,
+  strategyPatternType,
+} from "./strategyLevels";
 
 interface ChartPalette {
   text: string;
@@ -533,6 +548,13 @@ export function PriceChart({
   const [showTradeLevels, setShowTradeLevels] = useState(tradeLevels === "on");
   const [tradeLevelIndex, setTradeLevelIndex] = useState(0);
   const tradeLevelsAutoEnabled = useRef(tradeLevels === "on");
+  // Keyed by drawingKey so a preference for one instrument never carries over
+  // to another (a different symbol starts from the default rule again).
+  const [strategyUi, setStrategyUi] = useState<{
+    key: string | null;
+    choice: "auto" | "on" | "off";
+    selectedId: string | null;
+  }>(() => ({ key: drawingKey, choice: "auto", selectedId: null }));
   const [legend, setLegend] = useState<LegendState | null>(null);
   const [panel, setPanel] = useState<"none" | "indicators" | "analysis">("none");
   const [tool, setTool] = useState<DrawingTool>("cursor");
@@ -648,6 +670,69 @@ export function PriceChart({
 
   const palette = PALETTES[resolved];
 
+  const patternsOn = analysis.includes("patterns");
+  const smcOn = analysis.includes("smc");
+  const sdOn = analysis.includes("sd");
+
+  // Supply/demand base patterns (RBR/DBR/DBD/RBD) from stored EOD candles.
+  // The strategy detector reuses this scan instead of running it twice.
+  const basePatterns = useMemo<BasePatternHit[]>(
+    () => (series.length >= 20 ? detectBasePatterns(series) : []),
+    [series],
+  );
+
+  // Rule-based chart strategy confluences (Triple Bottom + FVG, FVG
+  // Institutional Pullback, OB + Demand (RBR), Cup & Handle) on stored candles.
+  const strategyPlans = useMemo<ChartStrategyConfluence[]>(() => {
+    if (series.length < 20) return [];
+    return detectChartStrategies(series, {
+      bases: basePatterns,
+      ...(patternsOn ? { patterns: chartPatterns } : {}),
+      ...(smcOn && smc ? { smc } : {}),
+    });
+  }, [series, basePatterns, patternsOn, chartPatterns, smcOn, smc]);
+
+  const availableStrategies = useMemo<ChartStrategyConfluence[]>(() => {
+    const order = new Map<ChartStrategyId, number>(
+      CHART_STRATEGY_IDS.map((id, index) => [id, index]),
+    );
+    const rank = (strategy: ChartStrategyConfluence) =>
+      strategy.status === "detected" ? 2 : 1;
+    return strategyPlans
+      .filter((strategy) => strategy.status !== "none")
+      .sort(
+        (a, b) =>
+          rank(b) - rank(a) ||
+          (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0),
+      );
+  }, [strategyPlans]);
+
+  const detectedStrategyCount = availableStrategies.filter(
+    (strategy) => strategy.status === "detected",
+  ).length;
+  const strategyChoice =
+    strategyUi.key === drawingKey ? strategyUi.choice : "auto";
+  const strategySelectedId =
+    strategyUi.key === drawingKey ? strategyUi.selectedId : null;
+  const activeStrategy =
+    (strategySelectedId !== null
+      ? availableStrategies.find((strategy) => strategy.id === strategySelectedId)
+      : undefined) ??
+    availableStrategies[0] ??
+    null;
+  const activeStrategyIndex = activeStrategy
+    ? availableStrategies.findIndex(
+        (strategy) => strategy.id === activeStrategy.id,
+      )
+    : -1;
+  // Company charts (CompanyPage passes tradeLevels="on") default the strategy
+  // overlay on only when a detected plan exists. Charts with no strategy stay
+  // off and quiet; other chart types stay off until the user opts in.
+  const strategyAutoOn = tradeLevels === "on" && detectedStrategyCount > 0;
+  const strategyOverlayActive =
+    activeStrategy !== null &&
+    (strategyChoice === "on" || (strategyChoice === "auto" && strategyAutoOn));
+
   // Automatic trade levels. "auto" (NEPSE index) waits until a real setup is
   // detected; "on" (company charts) starts visible; "off" never computes.
   const tradeLevelPlans = useMemo<TradeLevelPlan[]>(() => {
@@ -677,12 +762,27 @@ export function PriceChart({
       : null;
   const tradeOverlayActive = showTradeLevels && activeTradeLevel !== null;
 
+  // Prefer the strategy plan when both overlays are available. The Setup
+  // levels state is kept intact: its toggle and 1/N cycle still update, and
+  // the selected setup draws again as soon as Strategy setups is turned off.
+  const tradePlanShown = tradeOverlayActive && !strategyOverlayActive;
+  const planOverlayActive = tradePlanShown || strategyOverlayActive;
+  const scalePlan = strategyOverlayActive ? activeStrategy : activeTradeLevel;
+
+  const activeBaseForStrategy = useMemo(
+    () =>
+      strategyOverlayActive && activeStrategy
+        ? matchBasePattern(activeStrategy, basePatterns)
+        : null,
+    [strategyOverlayActive, activeStrategy, basePatterns],
+  );
+
   const tradeLevelAutoShapes = useMemo<AutoShape[]>(
     () =>
-      activeTradeLevel
+      tradePlanShown && activeTradeLevel
         ? tradeLevelShapes(activeTradeLevel, palette, series.length)
         : [],
-    [activeTradeLevel, palette, series.length],
+    [tradePlanShown, activeTradeLevel, palette, series.length],
   );
 
   const analysisShapes = useMemo<AutoShape[]>(() => {
@@ -701,8 +801,36 @@ export function PriceChart({
         });
       }
     }
-    if (analysis.includes("sd")) {
+    if (sdOn) {
+      // RBR/DBR/DBD/RBD base zones repaint their matching supply/demand zone
+      // with the pattern code. The active strategy's base is always included
+      // so its entry zone is labelled even when it is older than the newest
+      // six; the other zones keep the existing generic label.
+      const activeBaseKey =
+        strategyOverlayActive && activeBaseForStrategy
+          ? basePatternKey(activeBaseForStrategy)
+          : null;
+      const sdBases: BasePatternHit[] = [];
+      const seenBases = new Set<string>();
+      for (const candidate of [activeBaseForStrategy, ...basePatterns.slice(0, 6)]) {
+        if (!candidate) continue;
+        const key = basePatternKey(candidate);
+        if (seenBases.has(key)) continue;
+        seenBases.add(key);
+        sdBases.push(candidate);
+      }
       for (const zone of supplyDemandZones(series)) {
+        const matched = sdBases.find((hit) => {
+          if ((hit.bias === "bullish" ? "demand" : "supply") !== zone.kind) {
+            return false;
+          }
+          const overlap = hit.low <= zone.high && hit.high >= zone.low;
+          const near =
+            Math.abs(hit.baseStart - zone.baseStart) <= 2 ||
+            Math.abs(hit.impulseIndex - zone.impulseIndex) <= 1;
+          return overlap && near;
+        });
+        if (matched) continue;
         shapes.push({
           kind: "zone",
           low: zone.low,
@@ -710,8 +838,14 @@ export function PriceChart({
           fromIndex: zone.baseStart,
           color: zone.kind === "demand" ? palette.demand : palette.supply,
           label: `${zone.kind === "demand" ? "Demand" : "Supply"}${zone.fresh ? " · fresh" : " · tested"}`,
+          compactLabel: `${zone.kind === "demand" ? "Demand" : "Supply"}${zone.fresh ? " fresh" : ""}`,
+          labelStyle: "pill",
+          labelSide: "start",
         });
       }
+      shapes.push(
+        ...basePatternZoneShapes(sdBases, palette, { entryKey: activeBaseKey }),
+      );
     }
     if (analysis.includes("trendlines")) {
       for (const line of autoTrendlines(series)) {
@@ -790,12 +924,18 @@ export function PriceChart({
         "bull-pennant",
         "bear-pennant",
       ]);
-      // When the trade overlay is active it owns the setup description: outline
-      // only the pattern that produced that plan, never a different formation.
-      const outlinePatterns = tradeOverlayActive
-        ? activeTradeLevel?.patternType
+      // When a plan overlay is active it owns the setup description: outline
+      // only the pattern behind that plan (when it has one), never a different
+      // formation, so strategy and setup labels do not duplicate.
+      const overlayPatternType = tradePlanShown
+        ? (activeTradeLevel?.patternType ?? null)
+        : strategyOverlayActive
+          ? strategyPatternType(activeStrategy)
+          : null;
+      const outlinePatterns = planOverlayActive
+        ? overlayPatternType
           ? chartPatterns
-              .filter((pattern) => pattern.type === activeTradeLevel.patternType)
+              .filter((pattern) => pattern.type === overlayPatternType)
               .slice(-1)
           : []
         : chartPatterns.slice(-1);
@@ -891,9 +1031,9 @@ export function PriceChart({
             extend: false,
             dashed: true,
             color,
-            // The trade-level overlay carries the setup name and targets; keep
-            // this outline but drop its duplicate text.
-            label: tradeOverlayActive
+            // The plan overlay carries the name and levels; keep this outline
+            // but drop its duplicate text.
+            label: planOverlayActive
               ? undefined
               : `${pattern.name}${pattern.status === "confirmed" ? "" : " (forming)"}`,
           });
@@ -908,7 +1048,7 @@ export function PriceChart({
             extend: true,
             dashed: true,
             color,
-            label: tradeOverlayActive ? undefined : "Measured move",
+            label: planOverlayActive ? undefined : "Measured move",
           });
         }
       }
@@ -994,14 +1134,20 @@ export function PriceChart({
   }, [
     series,
     analysis,
+    sdOn,
     overlays,
     palette,
     indicators.fib,
     indicators.profile,
     chartPatterns,
     smc,
-    tradeOverlayActive,
+    basePatterns,
+    strategyOverlayActive,
+    activeBaseForStrategy,
+    planOverlayActive,
+    tradePlanShown,
     activeTradeLevel,
+    activeStrategy,
   ]);
 
   // Multi-candle patterns: shade the two or three candles that together form
@@ -1042,9 +1188,29 @@ export function PriceChart({
     return shapes;
   }, [showPatternZones, candleStyle, markers, dates, series, palette]);
 
+  const strategyAutoShapes = useMemo<AutoShape[]>(() => {
+    if (!strategyOverlayActive || !activeStrategy) return [];
+    return strategyLevelShapes(activeStrategy, palette, series.length, {
+      bases: basePatterns,
+      includeBaseZone: !sdOn,
+    });
+  }, [
+    strategyOverlayActive,
+    activeStrategy,
+    palette,
+    series.length,
+    basePatterns,
+    sdOn,
+  ]);
+
   const autoShapes = useMemo(
-    () => [...analysisShapes, ...patternShapes, ...tradeLevelAutoShapes],
-    [analysisShapes, patternShapes, tradeLevelAutoShapes],
+    () => [
+      ...analysisShapes,
+      ...patternShapes,
+      ...strategyAutoShapes,
+      ...tradeLevelAutoShapes,
+    ],
+    [analysisShapes, patternShapes, strategyAutoShapes, tradeLevelAutoShapes],
   );
 
   const analysisMarkers = useMemo<SeriesMarker<Time>[]>(() => {
@@ -1094,7 +1260,7 @@ export function PriceChart({
         });
       }
     }
-    if (!tradeOverlayActive && analysis.includes("patterns")) {
+    if (!planOverlayActive && analysis.includes("patterns")) {
       for (const pattern of chartPatterns.slice(-1)) {
         list.push({
           time: dates[pattern.endIndex] as Time,
@@ -1138,7 +1304,7 @@ export function PriceChart({
     chartPatterns,
     smc,
     palette,
-    tradeOverlayActive,
+    planOverlayActive,
   ]);
 
   const markersByDay = useMemo(() => {
@@ -1365,16 +1531,20 @@ export function PriceChart({
       price = candle;
     }
 
-    // Include the active trade levels in the price-scale autoscale. The series
-    // is invisible; it only stops a target or stop that sits outside the candle
+    // Include the active plan's levels in the price-scale autoscale (strategy
+    // plan preferred over Setup levels when both exist). The series is
+    // invisible; it only stops a target or stop that sits outside the candle
     // range from being drawn off-pane. Both extremes sit on the last two bars
     // so they stay in the visible range at the default zoom.
-    if (activeTradeLevel && series.length > 1) {
+    if (scalePlan && series.length > 1) {
       const levels = [
-        activeTradeLevel.entry,
-        activeTradeLevel.stop,
-        ...activeTradeLevel.targets,
-      ].filter((value) => Number.isFinite(value) && value > 0);
+        scalePlan.entry,
+        scalePlan.stop,
+        ...scalePlan.targets,
+      ].filter(
+        (value): value is number =>
+          value !== null && Number.isFinite(value) && value > 0,
+      );
       if (levels.length > 1) {
         const low = Math.min(...levels);
         const high = Math.max(...levels);
@@ -1700,7 +1870,7 @@ export function PriceChart({
     analysisMarkers,
     legendAt,
     applyRange,
-    activeTradeLevel,
+    scalePlan,
   ]);
 
   const chooseRange = (next: ChartRange) => {
@@ -1714,6 +1884,23 @@ export function PriceChart({
         ? current.filter((item) => item !== value)
         : [...current, value],
     );
+
+  const toggleStrategyOverlay = () => {
+    if (!activeStrategy) return;
+    setStrategyUi({
+      key: drawingKey,
+      choice: strategyOverlayActive ? "off" : "on",
+      selectedId: strategySelectedId,
+    });
+  };
+
+  const cycleStrategy = () => {
+    if (availableStrategies.length < 2) return;
+    const current = activeStrategyIndex >= 0 ? activeStrategyIndex : 0;
+    const next = availableStrategies[(current + 1) % availableStrategies.length];
+    if (!next) return;
+    setStrategyUi({ key: drawingKey, choice: "on", selectedId: next.id });
+  };
 
   const shown = legend ?? legendAt(series.length - 1);
   const overlayColour: Record<Overlay, string> = {
@@ -1740,6 +1927,51 @@ export function PriceChart({
           minimumFractionDigits: digits,
           maximumFractionDigits: digits,
         });
+
+  const strategyControlText =
+    availableStrategies.length === 0
+      ? "Strategy setups · none"
+      : detectedStrategyCount > 0
+        ? `Strategy setups · ${detectedStrategyCount} detected`
+        : `Strategy setups · ${availableStrategies.length} watch`;
+  const strategyControlTitle = activeStrategy
+    ? strategyOverlayActive
+      ? "Hide rule-based strategy levels drawn from stored EOD candles"
+      : "Show rule-based strategy levels (entry, stop, TP1–3, evidence) from stored EOD candles"
+    : "No chart strategy confluence detected in stored candles";
+  const activeStrategyNumber = Math.max(0, activeStrategyIndex) + 1;
+  const strategyStatusLine =
+    strategyPlans.length === 0
+      ? "Stored candles are below the 20-session minimum; chart strategies cannot be evaluated."
+      : `Rule-based status: ${strategyPlans
+          .map(
+            (strategy) =>
+              `${strategyDisplayLabel(strategy, true)} ${strategy.status}`,
+          )
+          .join(" · ")}. Geometric rules on stored EOD candles; not a forecast.`;
+  const activeStrategyDetails =
+    strategyOverlayActive && activeStrategy
+      ? `Drawn: ${strategyDisplayLabel(activeStrategy)} (${activeStrategy.status}; ${
+          activeStrategy.side === "buy" ? "buy" : "sell analog"
+        }) · evidence: ${
+          strategyEvidenceKinds(activeStrategy).join(", ") || "none"
+        } · entry ${fmt(activeStrategy.entry)} · stop ${fmt(activeStrategy.stop)} · targets ${
+          activeStrategy.targets.length > 0
+            ? activeStrategy.targets
+                .slice(0, 3)
+                .map((target, index) => `TP${index + 1} ${fmt(target)}`)
+                .join(" / ")
+            : "—"
+        } · R:R ${
+          activeStrategy.riskReward !== null
+            ? `${activeStrategy.riskReward.toFixed(2)}×`
+            : "—"
+        } · rule score ${
+          activeStrategy.confidence !== null
+            ? `${fmt(activeStrategy.confidence, 0)}/100`
+            : "—"
+        }. ${activeStrategy.note}`
+      : null;
 
   const indicatorNeedle = indicatorQuery.trim().toLowerCase();
   const visibleOverlays = (Object.keys(OVERLAY_LABEL) as Overlay[]).filter(
@@ -1891,7 +2123,11 @@ export function PriceChart({
               type="button"
               className="toggle-chip"
               aria-pressed={showTradeLevels}
-              title="Automatic entry, stop and target levels from the latest detected setup"
+              title={
+                strategyOverlayActive
+                  ? "Automatic entry, stop and target levels from the latest detected setup (the strategy plan is preferred on the chart while Strategy setups is on)"
+                  : "Automatic entry, stop and target levels from the latest detected setup"
+              }
               onClick={() => setShowTradeLevels((value) => !value)}
             >
               Setup levels
@@ -1902,7 +2138,11 @@ export function PriceChart({
             <button
               type="button"
               className="toggle-chip"
-              title="Cycle the detected setups"
+              title={
+                strategyOverlayActive
+                  ? "Cycle the detected setups (the selected setup draws when Strategy setups is off)"
+                  : "Cycle the detected setups"
+              }
               onClick={() =>
                 setTradeLevelIndex(
                   (index) => (index + 1) % tradeLevelPlans.length,
@@ -1952,6 +2192,31 @@ export function PriceChart({
               >
                 Auto analysis · {analysis.length}
               </button>
+              <button
+                type="button"
+                className="toggle-chip"
+                aria-pressed={strategyOverlayActive}
+                disabled={activeStrategy === null}
+                title={strategyControlTitle}
+                style={
+                  activeStrategy === null
+                    ? { opacity: 0.6, cursor: "not-allowed" }
+                    : undefined
+                }
+                onClick={toggleStrategyOverlay}
+              >
+                {strategyControlText}
+              </button>
+              {strategyOverlayActive && availableStrategies.length > 1 && (
+                <button
+                  type="button"
+                  className="toggle-chip"
+                  title="Cycle the detected strategy confluences (separate from the Setup levels 1/N cycle)"
+                  onClick={cycleStrategy}
+                >
+                  Strategy {activeStrategyNumber}/{availableStrategies.length}
+                </button>
+              )}
               <button
                 type="button"
                 className="toggle-chip"
@@ -2117,6 +2382,50 @@ export function PriceChart({
               ))}
             </div>
           </div>
+          <div>
+            <span className="chart-panel-title">
+              Chart strategies · rule-based geometric confluence
+            </span>
+            <div className="row">
+              <button
+                type="button"
+                className="toggle-chip"
+                aria-pressed={strategyOverlayActive}
+                disabled={activeStrategy === null}
+                title={strategyControlTitle}
+                style={
+                  activeStrategy === null
+                    ? { opacity: 0.6, cursor: "not-allowed" }
+                    : undefined
+                }
+                onClick={toggleStrategyOverlay}
+              >
+                {strategyControlText}
+              </button>
+              {strategyOverlayActive && availableStrategies.length > 1 && (
+                <button
+                  type="button"
+                  className="toggle-chip"
+                  title="Cycle the detected strategy confluences (separate from the Setup levels 1/N cycle)"
+                  onClick={cycleStrategy}
+                >
+                  Strategy {activeStrategyNumber}/{availableStrategies.length}
+                </button>
+              )}
+            </div>
+            <p className="muted tiny">{strategyStatusLine}</p>
+            {activeStrategyDetails && (
+              <p className="muted tiny">{activeStrategyDetails}</p>
+            )}
+            {strategyOverlayActive && tradeLevelPlans.length > 0 && (
+              <p className="muted tiny">
+                The strategy plan is drawn instead of Setup levels (selected{" "}
+                {(tradeLevelIndex % tradeLevelPlans.length) + 1}/
+                {tradeLevelPlans.length}); turn Strategy setups off to show
+                that setup.
+              </p>
+            )}
+          </div>
           {analysis.includes("divergence") && (
             <div className="row">
               <span className="chart-panel-title">Divergence oscillator</span>
@@ -2136,11 +2445,14 @@ export function PriceChart({
           )}
           <p className="muted tiny">
             Zones cluster swing highs/lows within 1.5%; supply/demand = tight
-            base then a ≥1.5×ATR impulse; trendlines join the last two swing
-            pivots; BOS/CHoCH = close through the last confirmed swing. Chart
-            patterns use fractal pivots; SMC draws order blocks, fair-value
-            gaps, equal-high/low liquidity and the dealing range (premium,
-            discount, OTE). These describe past prices, not forecasts.
+            base then a ≥1.5×ATR impulse (RBR/DBR/DBD/RBD code labels come from
+            the base-pattern scan); trendlines join the last two swing pivots;
+            BOS/CHoCH = close through the last confirmed swing. Chart patterns
+            use fractal pivots; SMC draws order blocks, fair-value gaps,
+            equal-high/low liquidity and the dealing range (premium, discount,
+            OTE). Chart strategies combine these with measured-move or
+            next-liquidity targets only. These describe past prices, not
+            forecasts.
           </p>
         </div>
       )}
@@ -2330,7 +2642,7 @@ export function PriceChart({
               Wyckoff <strong>{wyckoff.phase}</strong>
             </span>
           )}
-          {!tradeOverlayActive &&
+          {!planOverlayActive &&
             analysis.includes("patterns") &&
             chartPatterns.length > 0 && (
               <span className="legend-item">
@@ -2338,7 +2650,7 @@ export function PriceChart({
                 <strong>{chartPatterns.at(-1)!.status}</strong>
               </span>
             )}
-          {showTradeLevels && activeTradeLevel && (
+          {tradePlanShown && activeTradeLevel && (
             <>
               <span
                 className={`legend-item setup-legend ${activeTradeLevel.side === "buy" ? "tone-up" : "tone-down"}`}
@@ -2368,6 +2680,39 @@ export function PriceChart({
               </span>
             </>
           )}
+          {strategyOverlayActive && activeStrategy && (
+            <>
+              <span
+                className={`legend-item setup-legend ${activeStrategy.side === "buy" ? "tone-up" : "tone-down"}`}
+                title={`${activeStrategy.basis} ${activeStrategy.note}${
+                  activeStrategy.confidence !== null
+                    ? ` Rule score ${activeStrategy.confidence}/100 (rule-based, not a probability or win rate).`
+                    : ""
+                }`}
+              >
+                <span
+                  className="swatch"
+                  style={{
+                    background:
+                      activeStrategy.side === "buy" ? palette.up : palette.down,
+                  }}
+                />
+                {strategyDisplayLabel(activeStrategy)} · {activeStrategy.status}
+                {activeStrategy.side === "sell" ? " · sell analog" : ""} · R:R{" "}
+                {activeStrategy.riskReward !== null
+                  ? `${activeStrategy.riskReward.toFixed(1)}×`
+                  : "—"}
+              </span>
+              {availableStrategies.length > 1 && (
+                <span
+                  className="legend-item setup-trend"
+                  title="Separate strategy cycle; use Options → Strategy setups or Auto analysis to cycle."
+                >
+                  Strategy {activeStrategyNumber}/{availableStrategies.length}
+                </span>
+              )}
+            </>
+          )}
           {showMarkers &&
             (markersByDay.get(shown.date) ?? []).map((marker) => (
               <span
@@ -2395,7 +2740,7 @@ export function PriceChart({
         }`}
       >
         <div className="price-chart" ref={container} />
-        {showTradeLevels && activeTradeLevel && tradeResult && (
+        {tradePlanShown && activeTradeLevel && tradeResult && (
           <div
             className={`trade-result-card ${tradeResultTone}`}
             aria-label="Trade result computed from stored end-of-day candles; not advice"
