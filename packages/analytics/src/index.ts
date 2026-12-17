@@ -23,3 +23,5 @@ export * from "./screens";
 export * from "./keyLevels";
 export * from "./rrg";
 export * from "./intelligence";
+export * from "./fundamentalsEngine";
+export type { FundamentalRating } from "./fundamentalsEngine";
