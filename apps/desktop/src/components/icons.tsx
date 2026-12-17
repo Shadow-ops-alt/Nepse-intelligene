@@ -165,6 +165,18 @@ export const Icon = {
     ),
   Sigma: (p: IconProps) =>
     base([<path key="a" d="M18 4H6l6 8-6 8h12" />], p),
+  Intelligence: (p: IconProps) =>
+    base(
+      [
+        <rect key="a" x="7" y="7" width="10" height="10" rx="2" />,
+        <path
+          key="b"
+          d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"
+        />,
+        <path key="c" d="M9.5 12h1.3l.8-1.6 1 3 .7-1.4h1.2" />,
+      ],
+      p,
+    ),
   Candles: (p: IconProps) =>
     base(
       [

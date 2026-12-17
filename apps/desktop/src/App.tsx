@@ -60,6 +60,8 @@ import { RrgPage } from "./pages/RrgPage";
 import { SectorRotationPage } from "./pages/SectorRotationPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { SignalsPage } from "./pages/SignalsPage";
+import { IntelligencePage } from "./pages/IntelligencePage";
+import { parseIntelligenceRoute } from "./intelligence/routes";
 import { MobileNav, type MobileNavExtra } from "./components/MobileNav";
 import { ExplorePage } from "./pages/ExplorePage";
 import { useAlerts } from "./alerts";
@@ -112,6 +114,14 @@ const RESEARCH: NavItem[] = [
     title: "Dashboard",
     crumb: "Grouped home for markets, signals, screens, events and the data pack",
     icon: Icon.Logo,
+    key: "",
+  },
+  {
+    path: "/intelligence",
+    label: "AI Intelligence",
+    title: "AI Intelligence",
+    crumb: "Rule-based NEPSE AI PRO read: pressure proxy, top stocks, stock detail, watchlists, risk and learning",
+    icon: Icon.Intelligence,
     key: "",
   },
   {
@@ -380,7 +390,8 @@ export function App() {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const alerts = useAlerts(Boolean(metaState.data));
 
-  const segments = route.split("/").filter(Boolean);
+  const routePath = route.split("?")[0] ?? route;
+  const segments = routePath.split("/").filter(Boolean);
   const page = segments[0] ?? "market";
   const symbol = (segments[1] ?? "").toUpperCase();
 
@@ -527,6 +538,7 @@ export function App() {
 
   const mobileExtras = useMemo<MobileNavExtra[]>(() => {
     const meta: Array<{ path: string; icon: keyof typeof Icon }> = [
+      { path: "/intelligence", icon: "Intelligence" },
       { path: "/signals", icon: "ArrowUp" },
       { path: "/rrg", icon: "Sigma" },
       { path: "/sector-rotation", icon: "Companies" },
@@ -615,6 +627,16 @@ export function App() {
     content = <StocksProPage onOpenSymbol={openSymbol} />;
   } else if (page === "signals") {
     content = <SignalsPage onOpenSymbol={openSymbol} />;
+  } else if (page === "intelligence") {
+    const intelRoute = parseIntelligenceRoute(route);
+    content = (
+      <IntelligencePage
+        initialTab={intelRoute.tab}
+        initialSymbol={intelRoute.symbol ?? undefined}
+        onOpenSymbol={openSymbol}
+        companies={companiesState.data?.companies ?? []}
+      />
+    );
   } else if (page === "screens") {
     content = (
       <TechnicalScreensPage

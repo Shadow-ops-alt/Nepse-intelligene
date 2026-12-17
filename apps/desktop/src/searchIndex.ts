@@ -39,6 +39,7 @@ function f(
 export const FEATURES: FeatureEntry[] = [
   // Pages
   f("market", "Market overview", "Breadth, sectors, movers and the NEPSE index.", "/market", "Research", ["market", "breadth", "sectors", "movers", "index"]),
+  f("intelligence", "AI Intelligence", "Rule-based NEPSE AI PRO read: EOD pressure proxy, top stocks, stock detail, watchlists, risk and learning.", "/intelligence", "Research", ["ai", "intelligence", "nepse ai pro", "rule based", "buy pressure", "sell pressure", "order imbalance", "smart money", "market psychology", "price volume", "early warning", "sector rotation", "top stocks", "verdict", "watchlists", "risk score", "risk categories", "buy checklist", "learning", "win rate", "trade plan", "accumulation", "distribution"]),
   f("live", "Live market", "Unofficial live LTP and market depth during the session.", "/live", "Research", ["live", "ltp", "price", "market open", "depth"]),
   f("signal-desk", "Signal Desk", "One ranked confluence row per symbol with entry, stop and target.", "/signal-desk", "Signals & setups", ["signal", "scanner", "rank", "confluence", "setup", "entry", "stop", "target"]),
   f("setup-scanner", "Setup Scanner", "Every setup from every system with entry, stop, two targets and risk per share.", "/setup-scanner", "Signals & setups", ["setup", "scanner", "signal", "entry", "stop", "target", "risk", "reward", "chart pattern", "chart draw scanner"]),
