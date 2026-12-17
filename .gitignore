@@ -31,3 +31,5 @@ apps/mobile/assets/mobile/hosted-config.json
 .agents/
 .claude/
 skills-lock.json
+
+artifacts/
