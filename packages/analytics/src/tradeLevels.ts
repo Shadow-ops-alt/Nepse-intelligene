@@ -247,13 +247,69 @@ function patternInvalidation(
       highestPrice(pattern.points);
     return high === null ? null : high + buffer;
   }
+  if (type === "high-tight-flag") {
+    const flagLow =
+      lowestLow(candles, pattern.endIndex, pattern.endIndex) ??
+      lowestPrice(pattern.points);
+    return flagLow === null ? null : flagLow - buffer;
+  }
+  if (type === "measured-move") {
+    if (buy) {
+      const pullback =
+        lowestLow(candles, pattern.endIndex, pattern.endIndex) ??
+        lowestPrice(pattern.points);
+      return pullback === null ? null : pullback - buffer;
+    }
+    const bounce =
+      highestHigh(candles, pattern.endIndex, pattern.endIndex) ??
+      highestPrice(pattern.points);
+    return bounce === null ? null : bounce + buffer;
+  }
+  if (
+    type === "gap-up" ||
+    type === "gap-down" ||
+    type === "breakaway-gap" ||
+    type === "runaway-gap" ||
+    type === "exhaustion-gap"
+  ) {
+    // Gap pivot points carry both gap edges regardless of their high/low
+    // label, so the stop sits beyond the whole gap zone.
+    const prices = pattern.points
+      .map((point) => point.price)
+      .filter((price) => isNum(price));
+    if (prices.length === 0) return null;
+    return buy ? Math.min(...prices) - buffer : Math.max(...prices) + buffer;
+  }
+  if (
+    type === "rectangle" ||
+    type === "flat-base" ||
+    type === "three-weeks-tight" ||
+    type === "big-w" ||
+    type === "big-m" ||
+    type === "three-rising-valleys" ||
+    type === "three-falling-peaks" ||
+    type === "island-reversal"
+  ) {
+    if (buy) {
+      const low = lowestPrice(pattern.points);
+      return low === null ? null : low - buffer;
+    }
+    const high = highestPrice(pattern.points);
+    return high === null ? null : high + buffer;
+  }
   if (
     type === "ascending-triangle" ||
     type === "descending-triangle" ||
     type === "rising-wedge" ||
     type === "falling-wedge" ||
     type === "symmetrical-triangle" ||
-    type === "broadening-triangle"
+    type === "broadening-triangle" ||
+    type === "ascending-channel" ||
+    type === "descending-channel" ||
+    type === "ascending-broadening-wedge" ||
+    type === "descending-broadening-wedge" ||
+    type === "right-angled-ascending-broadening" ||
+    type === "right-angled-descending-broadening"
   ) {
     const highs = pattern.points.filter((point) => point.kind === "high");
     const lows = pattern.points.filter((point) => point.kind === "low");
