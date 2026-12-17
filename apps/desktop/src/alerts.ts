@@ -2,6 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SignalType } from "@stock/analytics";
 import { api } from "./api";
 import { loadSignalSettings } from "./signalSettings";
+import {
+  loadIntelligence,
+  matchIntelligenceRules,
+  type IntelligenceOverviewResponse,
+} from "./alert-intelligence";
 import type {
   SetupScanResponse,
   TradeSetup,
@@ -34,6 +39,17 @@ export interface SignalsResponse {
 }
 
 export type AlertScope = "watchlist" | "portfolio" | "watch-or-portfolio" | "all";
+
+export type AlertCategory =
+  | "signal"
+  | "trade"
+  | "corporate"
+  | "fundamental"
+  | "risk"
+  | "psychology"
+  | "order-flow";
+
+export type AlertTone = "good" | "warn" | "bad" | "info";
 
 export interface SignalRule {
   id: string;
@@ -68,7 +84,24 @@ export interface SetupRule {
   label: string;
 }
 
-export type AlertRule = SignalRule | PriceRule | SetupRule;
+/**
+ * Consumes `GET /api/intelligence` (rule-based, derived from stored data).
+ * `types` lists canonical alert type slugs; an empty list matches every type
+ * in the chosen category (or every intelligence alert when category is
+ * "all"). `tone` optionally narrows to good/warn/bad/info alerts.
+ */
+export interface IntelligenceRule {
+  id: string;
+  kind: "intelligence";
+  enabled: boolean;
+  category: AlertCategory | "all";
+  types: string[];
+  scope: AlertScope;
+  tone?: "any" | AlertTone;
+  label: string;
+}
+
+export type AlertRule = SignalRule | PriceRule | SetupRule | IntelligenceRule;
 
 export interface TriggeredAlert {
   key: string;
@@ -78,7 +111,20 @@ export interface TriggeredAlert {
   detail: string;
   direction: "bullish" | "bearish" | "neutral";
   session: string;
-  source: "eod-signal" | "price-eod" | "price-live" | "corporate-event" | "setup";
+  source:
+    | "eod-signal"
+    | "price-eod"
+    | "price-live"
+    | "corporate-event"
+    | "setup"
+    | "intelligence";
+  /** Present on intelligence alerts (and any other family that sets it). */
+  category?: AlertCategory;
+  /** Raw alert type reported by the intelligence endpoint. */
+  alertType?: string;
+  tone?: AlertTone;
+  /** True for market-wide intelligence rows that have no single symbol. */
+  marketWide?: boolean;
 }
 
 /**
@@ -218,12 +264,16 @@ export const SCOPE_LABEL: Record<AlertScope, string> = {
 
 const RULES_KEY = "nepse-terminal.alert-rules";
 const RULES_VERSION_KEY = "nepse-terminal.alert-rules-version";
-const RULES_VERSION = 2;
+const RULES_VERSION = 3;
 const SEEN_KEY = "nepse-terminal.alert-seen";
 const READ_KEY = "nepse-terminal.alert-read";
 const NOTIFY_KEY = "nepse-terminal.alert-notify";
 
-/** The client's two must-have alerts come first: RSI crossing 30 and 50. */
+/**
+ * The client's two must-have alerts come first: RSI crossing 30 and 50.
+ * Intelligence rules are added in version 3; existing stored rules are kept
+ * and only the missing defaults are merged on migration.
+ */
 export const DEFAULT_RULES: AlertRule[] = [
   { id: "rsi30", kind: "signal", enabled: true, type: "rsi-cross-30", direction: "bullish", scope: "all", label: "RSI crosses above 30" },
   { id: "rsi50", kind: "signal", enabled: true, type: "rsi-cross-50", direction: "bullish", scope: "all", label: "RSI crosses above 50" },
@@ -253,6 +303,76 @@ export const DEFAULT_RULES: AlertRule[] = [
     scope: "watch-or-portfolio",
     label: "New high-confidence trade setups",
   },
+  {
+    id: "intel-trade-setup",
+    kind: "intelligence",
+    enabled: true,
+    category: "trade",
+    types: ["trade-buy", "trade-sell", "swing-buy", "swing-sell"],
+    scope: "watch-or-portfolio",
+    tone: "any",
+    label: "Strong BUY/SELL setup & 3–10 day swing alerts",
+  },
+  {
+    id: "intel-trade-targets",
+    kind: "intelligence",
+    enabled: true,
+    category: "trade",
+    types: ["trade-tp1-hit", "trade-tp2-hit"],
+    scope: "watch-or-portfolio",
+    tone: "any",
+    label: "TP1 / TP2 target hit",
+  },
+  {
+    id: "intel-trade-stop",
+    kind: "intelligence",
+    enabled: true,
+    category: "trade",
+    types: ["trade-stop-hit"],
+    scope: "watch-or-portfolio",
+    tone: "any",
+    label: "Stop-loss hit",
+  },
+  {
+    id: "intel-corporate-upcoming",
+    kind: "intelligence",
+    enabled: true,
+    category: "corporate",
+    types: ["bonus-share", "cash-dividend", "right-share", "agm", "book-closure"],
+    scope: "watch-or-portfolio",
+    tone: "any",
+    label: "Upcoming bonus / dividend / right / AGM / book closure",
+  },
+  {
+    id: "intel-fundamental-change",
+    kind: "intelligence",
+    enabled: true,
+    category: "fundamental",
+    types: ["eps-up", "eps-down", "net-profit-up", "net-profit-down"],
+    scope: "watch-or-portfolio",
+    tone: "any",
+    label: "EPS / net profit change",
+  },
+  {
+    id: "intel-high-risk",
+    kind: "intelligence",
+    enabled: true,
+    category: "risk",
+    types: [],
+    scope: "watch-or-portfolio",
+    tone: "any",
+    label: "High-risk warning (any risk or early-warning alert)",
+  },
+  {
+    id: "intel-psychology",
+    kind: "intelligence",
+    enabled: true,
+    category: "psychology",
+    types: ["panic-selling", "fomo-buying", "fear", "greed"],
+    scope: "all",
+    tone: "any",
+    label: "Market panic / greed psychology",
+  },
 ];
 
 function read<T>(key: string, fallback: T): T {
@@ -272,18 +392,60 @@ function write(key: string, value: unknown): void {
   }
 }
 
+/**
+ * Fill fields introduced after a rule was stored while preserving every old
+ * rule (including custom signal / price / setup rules) in place.
+ */
+function migrateStoredRules(stored: AlertRule[]): AlertRule[] {
+  const out: AlertRule[] = [];
+  stored.forEach((rule, index) => {
+    if (!rule || typeof rule !== "object") return;
+    if (rule.kind !== "intelligence") {
+      out.push(rule);
+      return;
+    }
+    const maybe = rule as Partial<IntelligenceRule>;
+    out.push({
+      id: typeof maybe.id === "string" && maybe.id ? maybe.id : `intel-migrated-${index}`,
+      kind: "intelligence",
+      enabled: maybe.enabled !== false,
+      category: maybe.category ?? "all",
+      types: Array.isArray(maybe.types)
+        ? maybe.types.filter((type): type is string => typeof type === "string")
+        : [],
+      scope: maybe.scope ?? "watch-or-portfolio",
+      tone: maybe.tone ?? "any",
+      label: maybe.label || "Intelligence alerts",
+    });
+  });
+  return out;
+}
+
+const INTELLIGENCE_DEFAULT_IDS = new Set(
+  DEFAULT_RULES.filter((rule) => rule.kind === "intelligence").map((rule) => rule.id),
+);
+
 export function loadRules(): AlertRule[] {
-  const stored = read<AlertRule[] | null>(RULES_KEY, null);
-  if (!Array.isArray(stored)) return DEFAULT_RULES;
+  const storedRaw = read<AlertRule[] | null>(RULES_KEY, null);
+  if (!Array.isArray(storedRaw)) return DEFAULT_RULES;
+  const stored = migrateStoredRules(storedRaw);
   // Merge newly shipped defaults once. The version marker means a rule the
   // client removes afterwards stays removed instead of reappearing on reload.
+  // Coming from version 2, only the new intelligence defaults are appended so
+  // a previously removed old default is not resurrected; older stored rules
+  // are always preserved in place.
   const version = read<number>(RULES_VERSION_KEY, 0);
   if (version >= RULES_VERSION) return stored;
   const ids = new Set(stored.map((rule) => rule.id));
+  const candidates =
+    version >= 2
+      ? DEFAULT_RULES.filter((rule) => INTELLIGENCE_DEFAULT_IDS.has(rule.id))
+      : DEFAULT_RULES;
   const merged = [
     ...stored,
-    ...DEFAULT_RULES.filter((rule) => !ids.has(rule.id)),
+    ...candidates.filter((rule) => !ids.has(rule.id)),
   ];
+  write(RULES_KEY, merged);
   write(RULES_VERSION_KEY, RULES_VERSION);
   return merged;
 }
@@ -444,7 +606,13 @@ async function notify(alerts: TriggeredAlert[]): Promise<void> {
   }
   for (const alert of alerts) {
     new Notification(alert.title, {
-      body: `${alert.detail}${alert.source === "eod-signal" ? " · end-of-day signal" : ""}`,
+      body: `${alert.detail}${
+        alert.source === "eod-signal"
+          ? " · end-of-day signal"
+          : alert.source === "intelligence"
+            ? " · intelligence (rule-based)"
+            : ""
+      }`,
       tag: alert.key,
     });
   }
@@ -487,6 +655,8 @@ export function useAlerts(enabled = true) {
   const [signals, setSignals] = useState<SignalsResponse | null>(null);
   const [ledger, setLedger] = useState<CorporateLedgerEntryLite[]>([]);
   const [setups, setSetups] = useState<Array<TradeSetup & { asOf: string }>>([]);
+  const [intelligence, setIntelligence] = useState<IntelligenceOverviewResponse | null>(null);
+  const [intelligenceUnavailable, setIntelligenceUnavailable] = useState<string | null>(null);
   const [context, setContext] = useState<{
     watchlist: Set<string>;
     holdings: Set<string>;
@@ -500,6 +670,19 @@ export function useAlerts(enabled = true) {
 
   const refresh = useCallback(async () => {
     setLoading(true);
+    // The intelligence feed is optional: a 404 or offline API resolves to an
+    // unavailable result and must never block the other alert families.
+    const intelligenceTask = loadIntelligence()
+      .then((result) => {
+        setIntelligence(result.data);
+        setIntelligenceUnavailable(result.reason);
+      })
+      .catch((cause: unknown) => {
+        setIntelligence(null);
+        setIntelligenceUnavailable(
+          cause instanceof Error ? cause.message : String(cause),
+        );
+      });
     try {
       const [signalResponse, watch, portfolio, companies, quotes, ledgerResponse] = await Promise.all([
         api<SignalsResponse>("/api/signals?lookback=5"),
@@ -562,6 +745,7 @@ export function useAlerts(enabled = true) {
     } finally {
       setLoading(false);
     }
+    await intelligenceTask;
   }, []);
 
   useEffect(() => {
@@ -614,16 +798,29 @@ export function useAlerts(enabled = true) {
       holdings: context.holdings,
       activeEquities: context.active,
     });
-    return [...ruleAlerts, ...setupAlerts, ...portfolioEvents].sort(
+    const intelligenceAlerts = matchIntelligenceRules({
+      rules,
+      intelligence,
+      watchlist: context.watchlist,
+      holdings: context.holdings,
+    });
+    return [...ruleAlerts, ...setupAlerts, ...intelligenceAlerts, ...portfolioEvents].sort(
       (a, b) =>
         b.session.localeCompare(a.session) || a.symbol.localeCompare(b.symbol),
     );
-  }, [signals, rules, context, ledger, setups]);
+  }, [signals, rules, context, ledger, setups, intelligence]);
 
   // Desktop notifications for alerts never seen before. On the very first run
   // everything already present is marked seen without a notification burst.
   useEffect(() => {
-    if (!signals && ledger.length === 0 && setups.length === 0) return;
+    if (
+      !signals &&
+      ledger.length === 0 &&
+      setups.length === 0 &&
+      intelligence === null
+    ) {
+      return;
+    }
     const previous = readList(SEEN_KEY);
     const seen = new Set(previous);
     const fresh = triggered.filter((alert) => !seen.has(alert.key));
@@ -643,7 +840,7 @@ export function useAlerts(enabled = true) {
         return next;
       });
     }
-  }, [triggered, signals]);
+  }, [triggered, signals, ledger, setups, intelligence]);
 
   const setRules = useCallback((next: AlertRule[]) => {
     setRulesState(next);
@@ -665,6 +862,8 @@ export function useAlerts(enabled = true) {
     rules,
     setRules,
     signals,
+    intelligence,
+    intelligenceUnavailable,
     triggered,
     unread,
     read,
