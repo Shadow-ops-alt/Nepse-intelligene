@@ -1,0 +1,2715 @@
+/* AI PRO 2 — Fundamental Engine panel.
+   Self-contained `fund-*` classes on the shared design tokens, matching the
+   flat-panel intelligence hub look without editing intelligence.css.
+   Everything is responsive down to 390px with no horizontal overflow. */
+
+.fund-engine {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.fund-engine > .tabs {
+  margin-bottom: 0;
+  flex: none;
+  scrollbar-width: none;
+}
+
+.fund-engine > .tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.fund-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.fund-muted {
+  color: var(--text-muted);
+}
+
+.fund-small {
+  font-size: 11.5px;
+}
+
+.fund-eyebrow {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+}
+
+.fund-card-note {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-card-note strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.fund-inline-empty {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+.fund-inline-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+
+.fund-card-note .fund-null,
+.fund-co-sub .fund-null {
+  color: var(--text-subtle);
+}
+
+/* ---------------------------------------------------------------- masthead */
+
+.fund-masthead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.fund-masthead-copy {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.fund-masthead-title {
+  margin: 3px 0 0;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+
+.fund-masthead-line {
+  margin: 4px 0 0;
+  max-width: 80ch;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-masthead-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------- layout grids */
+
+.fund-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
+.fund-section-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.fund-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.fund-error-copy {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.fund-error-detail {
+  margin: 10px 0 0;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+.fund-tab-note {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.fund-tab-note > span {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------ status/unknown */
+
+.fund-unknown {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: normal;
+  cursor: help;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.fund-unknown-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fund-unknown-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--neutral-soft);
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.fund-null {
+  color: var(--text-subtle);
+  cursor: help;
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 18px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.fund-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.fund-status-computed {
+  background: var(--up-soft);
+  border-color: var(--up-border);
+  color: var(--up);
+}
+
+.fund-status-partial {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+.fund-status-unavailable {
+  background: var(--surface);
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+}
+
+.fund-status-unavailable .fund-status-dot {
+  background: transparent;
+  border: 1.5px dashed currentColor;
+}
+
+.fund-status-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fund-unrated .badge {
+  border-style: dashed;
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.fund-cap {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.fund-cap-high {
+  background: var(--info-soft);
+  border-color: var(--info-border);
+  color: var(--info);
+}
+
+.fund-cap-medium {
+  background: var(--neutral-soft);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.fund-cap-low,
+.fund-cap-none {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
+/* ------------------------------------------------------------------- flags */
+
+.fund-flag-list,
+.fund-co-flags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.fund-flag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: normal;
+  text-align: left;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.fund-flag-good {
+  background: var(--up-soft);
+  border-color: var(--up-border);
+  color: var(--up);
+}
+
+.fund-flag-warn {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+.fund-flag-bad {
+  background: var(--down-soft);
+  border-color: var(--down-border);
+  color: var(--down);
+}
+
+.fund-flag-info {
+  background: var(--info-soft);
+  border-color: var(--info-border);
+  color: var(--info);
+}
+
+/* ------------------------------------------------------------------- meter */
+
+.fund-meter {
+  display: block;
+  height: 5px;
+  width: 100%;
+  min-width: 40px;
+  background: var(--surface-3);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.fund-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text-subtle);
+}
+
+.fund-bar-good {
+  background: var(--up);
+}
+
+.fund-bar-info {
+  background: var(--info);
+}
+
+.fund-bar-warn {
+  background: var(--warn);
+}
+
+.fund-bar-bad {
+  background: var(--down);
+}
+
+.fund-bar-neutral {
+  background: var(--text-subtle);
+}
+
+/* ---------------------------------------------------------- overview: bands */
+
+.fund-bands {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.fund-band {
+  --fund-band-tone: var(--text-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 9px 10px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--fund-band-tone);
+  border-radius: var(--radius-sm);
+}
+
+.fund-band[data-empty="true"] {
+  opacity: 0.68;
+  border-left-color: var(--border-strong);
+}
+
+.fund-band-good {
+  --fund-band-tone: var(--up);
+}
+
+.fund-band-info {
+  --fund-band-tone: var(--info);
+}
+
+.fund-band-warn {
+  --fund-band-tone: var(--warn);
+}
+
+.fund-band-bad {
+  --fund-band-tone: var(--down);
+}
+
+.fund-band-neutral {
+  --fund-band-tone: var(--text-subtle);
+}
+
+.fund-band-unrated {
+  background: var(--surface);
+  border-style: dashed;
+  border-left: 3px dashed var(--border-strong);
+}
+
+.fund-band-unrated[data-empty="true"] {
+  border-left-color: var(--border);
+}
+
+.fund-band-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fund-band-range {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-subtle);
+  white-space: nowrap;
+}
+
+.fund-band-count {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.fund-band-label {
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.fund-band-bar {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.fund-band-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--fund-band-tone);
+}
+
+/* -------------------------------------------------------- overview: universe */
+
+.fund-universe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.fund-universe-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.fund-universe-tile-primary {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.fund-universe-tile-primary .fund-eyebrow {
+  color: var(--accent);
+}
+
+.fund-universe-value {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.fund-universe-hint {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+.fund-universe-tile-primary .fund-universe-hint {
+  color: var(--text-muted);
+}
+
+/* ----------------------------------------------------------- overview: modules */
+
+.fund-module-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 238px), 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.fund-module {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 11px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.fund-module-unavailable {
+  background: var(--surface);
+  border-style: dashed;
+}
+
+.fund-module-partial {
+  border-color: var(--warn-border);
+}
+
+.fund-module-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+
+.fund-module-index {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 18px;
+  padding: 0 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 1;
+  color: var(--text-subtle);
+}
+
+.fund-module-head h4 {
+  flex: 1 1 100px;
+  margin: 0;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.fund-module-cov-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-subtle);
+}
+
+.fund-module-cov-row strong {
+  color: var(--text-muted);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-module-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------ overview: sectors */
+
+.fund-sector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 216px), 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.fund-sector {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 11px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.fund-sector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fund-sector-head strong {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.fund-sector-grid-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+  margin: 0;
+  min-width: 0;
+}
+
+.fund-sector-metric {
+  min-width: 0;
+}
+
+.fund-sector-metric dt {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+}
+
+.fund-sector-metric dd {
+  margin: 1px 0 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------- basis strip */
+
+.fund-basis {
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.fund-basis-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+
+.fund-basis-head strong {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.fund-basis-flag {
+  padding: 2px 7px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+  white-space: nowrap;
+}
+
+.fund-basis-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 8px 12px;
+  margin: 0;
+  min-width: 0;
+}
+
+.fund-basis-item {
+  min-width: 0;
+}
+
+.fund-basis-item dt {
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+}
+
+.fund-basis-item dd {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-basis-note {
+  margin: 9px 0 0;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------ unavailable */
+
+.fund-unavail-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fund-unavail-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.fund-unavail-list strong {
+  font-size: 12px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.fund-unavail-list span {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-unavail-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 10px 11px;
+  background: var(--surface);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.fund-unavail-box p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------ symbol cloud */
+
+.fund-symbol-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.fund-symbol-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fund-symbol-pair {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.fund-symbol-pair:hover {
+  border-color: var(--border-strong);
+}
+
+.fund-symbol {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 3px 6px 3px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.fund-symbol:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.fund-symbol-chart {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-subtle);
+  cursor: pointer;
+}
+
+.fund-symbol-chart svg {
+  width: 13px;
+  height: 13px;
+}
+
+.fund-symbol-chart:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.fund-symbol:focus-visible,
+.fund-symbol-chart:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.fund-show-toggle {
+  align-self: flex-start;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fund-show-toggle:hover {
+  text-decoration: underline;
+}
+
+/* ------------------------------------------------------- finder / rankings */
+
+.fund-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 7px 12px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.fund-intro p {
+  flex: 1 1 300px;
+  margin: 0;
+  min-width: 0;
+  max-width: 98ch;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-system-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+
+.fund-system-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 13px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.fund-system-card[data-status="partial"] {
+  border-color: var(--warn-border);
+}
+
+.fund-system-card[data-status="unavailable"] {
+  border-style: dashed;
+}
+
+.fund-system-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fund-system-index {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  height: 24px;
+  padding: 0 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--text-muted);
+}
+
+.fund-system-title {
+  flex: 1 1 120px;
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.fund-system-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-system-reason {
+  margin: 0;
+  padding: 7px 9px;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.fund-system-reason[data-status="unavailable"] {
+  background: var(--surface-2);
+  border-style: dashed;
+  border-color: var(--border-strong);
+}
+
+.fund-system-reason strong {
+  font-weight: 650;
+}
+
+.fund-system-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.fund-system-count {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.fund-system-count strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-system-collapse-hint {
+  font-size: 10.5px;
+  color: var(--text-subtle);
+}
+
+.fund-system-empty {
+  margin: 0;
+  padding: 8px 9px;
+  background: var(--surface-2);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------- company explorer */
+
+.fund-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fund-control-grid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.fund-search {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 240px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-subtle);
+  font-weight: 400;
+}
+
+.fund-search:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.fund-search svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.fund-search input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.fund-search input:focus-visible {
+  outline: none;
+}
+
+.fund-filter-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fund-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 132px;
+  min-width: 0;
+}
+
+.fund-field > span {
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+}
+
+.fund-field select {
+  width: 100%;
+  min-height: 38px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.fund-field select:focus-visible {
+  outline: none;
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.fund-field-sort {
+  flex: 1 1 210px;
+}
+
+.fund-result-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.fund-result-bar > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fund-result-bar strong {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-controls-note {
+  margin-top: 0;
+}
+
+.fund-co-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fund-co {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.fund-co:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.fund-co:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.fund-co-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: start;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.fund-co-rank {
+  display: inline-grid;
+  place-items: center;
+  min-width: 34px;
+  height: 24px;
+  padding: 0 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-co-id {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.fund-co-symbol-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.fund-co-symbol {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+.fund-co-name {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-co-score {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 96px;
+}
+
+.fund-co-score-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+  min-height: 20px;
+}
+
+.fund-co-score-value strong {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.fund-co-score-value small {
+  font-size: 10px;
+  color: var(--text-subtle);
+}
+
+.fund-co-cov {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--text-subtle);
+  white-space: nowrap;
+}
+
+.fund-co-cov .fund-meter {
+  width: 40px;
+  min-width: 40px;
+}
+
+.fund-co-cov strong {
+  color: var(--text-muted);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-co-chart {
+  flex: none;
+}
+
+.fund-co-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 12px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.fund-co-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.fund-co-cell .fund-eyebrow {
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+}
+
+.fund-co-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 9px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.fund-co-metrics > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-co-metrics > span > strong {
+  color: var(--text);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.fund-co-sub {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+.fund-co-noflags {
+  font-size: 10.5px;
+  font-style: italic;
+  color: var(--text-subtle);
+}
+
+/* ------------------------------------------------------------ detail picker */
+
+.fund-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.fund-picker-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fund-picker-form .fund-search {
+  flex: 1 1 240px;
+}
+
+.fund-picker-results {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-height: 200px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.fund-picker-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 34px;
+  min-width: 0;
+  padding: 4px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fund-picker-option strong {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.fund-picker-option span {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.fund-picker-option:hover {
+  border-color: var(--border-strong);
+}
+
+.fund-picker-option[aria-pressed="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.fund-picker-option[aria-pressed="true"] span {
+  color: var(--accent);
+}
+
+.fund-picker-quick {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.fund-picker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fund-picker-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 2px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.fund-picker-chip:hover {
+  border-color: var(--border-strong);
+}
+
+.fund-picker-chip[aria-pressed="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.fund-detail-prompt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 16px;
+  background: var(--surface-2);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  min-width: 0;
+}
+
+.fund-detail-prompt svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--text-subtle);
+}
+
+.fund-detail-prompt p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.fund-loading {
+  padding: 8px 0;
+}
+
+/* ---------------------------------------------------------------- detail hero */
+
+.fund-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px 17px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  min-width: 0;
+}
+
+.fund-hero-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.fund-hero-id {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.fund-hero-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+  margin-top: 3px;
+  min-width: 0;
+}
+
+.fund-hero-title h2 {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.fund-hero-name {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-hero-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fund-hero-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.fund-hero-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-hero-chip strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.fund-hero-chip .fund-meter {
+  width: 48px;
+  min-width: 48px;
+}
+
+.fund-hero-note {
+  margin: 0;
+  padding: 7px 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-hero-note strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+/* ------------------------------------------------------------- red flags */
+
+.fund-redflag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fund-redflag {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-sm);
+}
+
+.fund-redflag[data-tone="bad"] {
+  border-left-color: var(--down);
+}
+
+.fund-redflag > .badge {
+  flex: none;
+  margin-top: 1px;
+}
+
+.fund-redflag-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fund-redflag-body strong {
+  font-size: 12px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.fund-redflag-body p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* -------------------------------------------------------- score components */
+
+.fund-score-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.fund-score-row {
+  display: grid;
+  grid-template-columns: minmax(0, 112px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fund-score-row > span:first-child {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fund-score-row .fund-meter {
+  min-width: 56px;
+}
+
+.fund-score-missing {
+  font-size: 10.5px;
+  color: var(--text-subtle);
+}
+
+.fund-score-num {
+  min-width: 54px;
+  text-align: right;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fund-score-row > .fund-unknown {
+  justify-self: end;
+}
+
+/* ---------------------------------------------------------------- key/value */
+
+.fund-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+}
+
+.fund-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.fund-kv dt {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+.fund-kv dd {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------- valuation */
+
+.fund-valuation-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+
+.fund-valuation-band,
+.fund-valuation-side {
+  min-width: 0;
+}
+
+.fund-valuation-side .fund-card-note {
+  margin-top: 9px;
+}
+
+.fund-valuation-note {
+  margin: 9px 0 0;
+  padding: 7px 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-fairvalue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 11px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.fund-fairvalue-missing {
+  background: var(--surface);
+  border-style: dashed;
+}
+
+.fund-fv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.fund-fv-range {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-fv-range strong {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.fund-fv-arrow {
+  color: var(--text-subtle);
+}
+
+.fund-fv-track-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.fund-fv-track {
+  position: relative;
+  height: 12px;
+  margin: 7px 8px 5px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  min-width: 0;
+}
+
+.fund-fv-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+  border: 1px solid var(--accent-border);
+}
+
+.fund-fv-marker {
+  position: absolute;
+  top: -5px;
+  width: 3px;
+  height: 22px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--text);
+  box-shadow: 0 0 0 1px var(--surface);
+}
+
+.fund-fv-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-fv-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fund-fv-key {
+  flex: none;
+  display: inline-block;
+}
+
+.fund-fv-key-band {
+  width: 14px;
+  height: 8px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+  border: 1px solid var(--accent-border);
+}
+
+.fund-fv-key-marker {
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--text);
+}
+
+.fund-fv-basis,
+.fund-fv-note,
+.fund-fv-disclaimer,
+.fund-fv-missing-text {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-fv-basis strong,
+.fund-fv-note strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.fund-fv-disclaimer {
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  font-size: 10.5px;
+  color: var(--text-subtle);
+}
+
+/* ------------------------------------------------------- payout & history */
+
+.fund-payout-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+.fund-payout-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.fund-payout-value {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 22px;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.fund-payout-value strong {
+  font-weight: 700;
+}
+
+.fund-payout-tile small {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+.fund-subhead {
+  margin: 10px 0 5px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+}
+
+.fund-payout-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fund-payout-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+
+.fund-payout-list li span {
+  min-width: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-payout-list li strong {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fund-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.fund-history-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.fund-history-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fund-history-head strong {
+  font-size: 12px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.fund-history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+.fund-history-meta > span {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.fund-history-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.fund-history-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.fund-history-metric strong {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* -------------------------------------------------------- statement metrics */
+
+.fund-metric-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.fund-metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.fund-metric-label {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-metric-card strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.fund-metric-period {
+  font-size: 10px;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------------ peers */
+
+.fund-peer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fund-peer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 2fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.fund-peer-id {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fund-peer-symbol {
+  align-self: flex-start;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fund-peer-symbol:hover {
+  text-decoration: underline;
+}
+
+.fund-peer-name {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-peer-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.fund-peer-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-peer-metric small {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+}
+
+.fund-peer-metric strong {
+  color: var(--text);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.fund-peer-chart {
+  flex: none;
+}
+
+/* ------------------------------------------------------ module detail grid */
+
+.fund-detail-module-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.fund-dmod {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.fund-dmod[data-status="partial"] {
+  border-color: var(--warn-border);
+}
+
+.fund-dmod[data-status="unavailable"] {
+  background: var(--surface);
+  border-style: dashed;
+}
+
+.fund-dmod-head {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.fund-dmod-title {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.fund-dmod-title h4 {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.fund-dmod-title .fund-module-index {
+  margin-top: 0;
+}
+
+.fund-dmod-score {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.fund-dmod-score strong {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.fund-dmod-score small {
+  font-size: 10px;
+  color: var(--text-subtle);
+}
+
+.fund-dmod-summary {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.fund-dmod-unavail {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--warn-soft);
+  border: 1px dashed var(--warn-border);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.fund-dmod-unavail[data-status="unavailable"] {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.fund-dmod-unavail strong {
+  font-weight: 650;
+}
+
+.fund-dmod-unavail-mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--text-subtle);
+  color: var(--surface);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.fund-dmod-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
+  gap: 5px;
+  margin: 0;
+  min-width: 0;
+}
+
+.fund-dmod-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 5px 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.fund-dmod-metric dt {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+.fund-dmod-metric dd {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.fund-dmod-metric dd small {
+  display: block;
+  margin-top: 1px;
+  font-size: 9.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+
+.fund-dmod-empty {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-subtle);
+}
+
+.fund-dmod-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fund-dmod-inputs ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fund-dmod-inputs li {
+  max-width: 100%;
+  padding: 1px 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* -------------------------------------------------------------- responsive */
+
+@media (max-width: 1000px) {
+  .fund-co-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .fund-grid-2,
+  .fund-valuation-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fund-hero {
+    padding: 13px 12px;
+  }
+}
+
+@media (max-width: 720px) {
+  .fund-peer-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "id chart"
+      "metrics metrics";
+    align-items: start;
+  }
+
+  .fund-peer-id {
+    grid-area: id;
+  }
+
+  .fund-peer-metrics {
+    grid-area: metrics;
+  }
+
+  .fund-peer-chart {
+    grid-area: chart;
+    justify-self: end;
+  }
+}
+
+@media (max-width: 620px) {
+  .fund-masthead-title {
+    font-size: 19px;
+  }
+
+  .fund-engine > .tabs .tab {
+    min-height: 42px;
+    padding: 9px 12px;
+  }
+
+  .fund-co {
+    padding: 12px 11px;
+  }
+
+  .fund-co-head {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "rank id chart"
+      "score score score";
+    align-items: start;
+  }
+
+  .fund-co-rank {
+    grid-area: rank;
+  }
+
+  .fund-co-id {
+    grid-area: id;
+  }
+
+  .fund-co-score {
+    grid-area: score;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 6px 10px;
+    min-width: 0;
+  }
+
+  .fund-co-score .fund-eyebrow {
+    font-size: 9.5px;
+    letter-spacing: 0.05em;
+  }
+
+  .fund-co-chart {
+    grid-area: chart;
+    justify-self: end;
+    min-height: 36px;
+  }
+
+  .fund-co-cov .fund-meter {
+    width: 48px;
+  }
+
+  .fund-co-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px 10px;
+  }
+
+  .fund-field {
+    flex: 1 1 130px;
+  }
+
+  .fund-field-sort {
+    flex: 1 1 100%;
+  }
+
+  .fund-search {
+    flex: 1 1 100%;
+  }
+
+  .fund-picker-form .button {
+    min-height: 38px;
+  }
+
+  .fund-symbol {
+    min-height: 38px;
+    padding-left: 12px;
+  }
+
+  .fund-symbol-chart {
+    width: 36px;
+    min-height: 38px;
+  }
+
+  .fund-picker-chip {
+    min-height: 36px;
+  }
+
+  .fund-picker-option {
+    min-height: 38px;
+  }
+
+  .fund-system-card {
+    padding: 12px;
+  }
+
+  .fund-dmod {
+    padding: 11px;
+  }
+
+  .fund-fairvalue {
+    padding: 10px;
+  }
+
+  .fund-basis {
+    padding: 11px 12px;
+  }
+
+  .fund-hero-actions .button,
+  .fund-action-row .button {
+    min-height: 38px;
+  }
+
+  .fund-show-toggle {
+    min-height: 36px;
+  }
+
+  .fund-bands {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 94px), 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .fund-history-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fund-score-row {
+    grid-template-columns: minmax(0, 92px) minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+
+  .fund-band {
+    padding: 8px 8px 9px;
+  }
+
+  .fund-universe-value {
+    font-size: 17px;
+  }
+
+  .fund-intro {
+    padding: 9px 10px;
+  }
+
+  .fund-picker {
+    padding: 10px 11px;
+  }
+
+  .fund-detail-prompt {
+    padding: 15px 12px;
+  }
+}
+
+@media (max-width: 370px) {
+  .fund-co-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fund-valuation-grid {
+    gap: 10px;
+  }
+
+  .fund-hero-title h2 {
+    font-size: 19px;
+  }
+}
