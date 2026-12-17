@@ -1,0 +1,183 @@
+/* Auto watchlists page — namespaced under .aw- and built on the app tokens. */
+
+.aw-page {
+  min-width: 0;
+}
+
+.aw-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.aw-list-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  padding: 14px;
+}
+
+.aw-list-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.aw-list-heading {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.aw-list-heading h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.aw-list-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.aw-list-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.aw-symbols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aw-symbol-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.2;
+  overflow: hidden;
+}
+
+.aw-symbol-chip.aw-chip-added {
+  border-color: var(--up-border);
+  background: var(--up-soft);
+}
+
+.aw-symbol-name {
+  padding: 4px 4px 4px 9px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.aw-symbol-link {
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.aw-symbol-link:hover {
+  color: var(--accent);
+}
+
+button.aw-symbol-link:focus-visible,
+.aw-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.aw-add {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.aw-add:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.aw-add:disabled {
+  cursor: not-allowed;
+  opacity: 0.75;
+}
+
+.aw-add.aw-add-on {
+  color: var(--up);
+  opacity: 1;
+}
+
+.aw-show-more {
+  align-self: flex-start;
+}
+
+.aw-empty-symbols {
+  margin: 0;
+}
+
+.aw-filters {
+  align-items: flex-end;
+}
+
+@media (max-width: 720px) {
+  .aw-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .aw-list-card {
+    padding: 12px;
+  }
+
+  .aw-filters {
+    align-items: stretch;
+  }
+
+  .aw-filters label,
+  .aw-filters label.grow {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aw-symbol-link,
+  .aw-add {
+    transition: none;
+  }
+}

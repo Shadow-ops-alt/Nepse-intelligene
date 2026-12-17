@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import type { SignalType } from "@stock/analytics";
 import { breadth } from "@stock/analytics";
 import { formatNumber } from "../api";
@@ -21,22 +21,66 @@ import {
   Spinner,
   Tabs,
   downloadCsv,
+  formatTimestamp,
 } from "../components/ui";
+import {
+  ALERT_CATEGORIES,
+  ALERT_CATEGORY_DESCRIPTION,
+  ALERT_CATEGORY_LABEL,
+  ALERT_TYPE_CATALOGUE,
+  ORDER_FLOW_PROXY_NOTE,
+  alertTypesForCategory,
+  describeAlertType,
+  intelligenceAlertRecords,
+  type IntelligenceAlertRecord,
+} from "../alert-intelligence";
 import {
   SCOPE_LABEL,
   SIGNAL_TYPE_LABEL,
   DEFAULT_RULES,
   notificationsEnabled,
   setNotificationsEnabled,
+  type AlertCategory,
   type AlertRule,
   type AlertScope,
+  type AlertTone,
   type AlertsState,
+  type IntelligenceRule,
   type SignalRow,
+  type TriggeredAlert,
 } from "../alerts";
 import { SYSTEM_LABELS } from "../signalSettings";
 import { describeAge, nptDate, sessionAgeDays } from "../lib";
 
-type Tab = "brief" | "inbox" | "feed" | "rsi" | "rules";
+type Tab =
+  | "brief"
+  | "inbox"
+  | "feed"
+  | "intelligence"
+  | "rsi"
+  | "rules"
+  | "catalogue";
+
+const TONE_LABEL: Record<"any" | AlertTone, string> = {
+  any: "Any tone",
+  good: "Good / positive",
+  warn: "Warning",
+  bad: "Risk / bad",
+  info: "Info",
+};
+
+const FILTERABLE_TONES: AlertTone[] = ["good", "warn", "bad", "info"];
+
+function toneBadge(tone: AlertTone | undefined, direction?: string): "good" | "warn" | "bad" | "info" | "neutral" {
+  if (tone === "good" || tone === "warn" || tone === "bad" || tone === "info") return tone;
+  if (direction === "bullish") return "good";
+  if (direction === "bearish") return "bad";
+  return "neutral";
+}
+
+function toneGlyph(tone: "good" | "warn" | "bad" | "info" | "neutral"): string {
+  return tone === "good" ? "▲" : tone === "bad" ? "▼" : tone === "warn" ? "!" : tone === "info" ? "●" : "●";
+}
 
 interface BriefItem {
   tone: "good" | "bad" | "info" | "warn";
@@ -188,6 +232,8 @@ export function AlertsPage({
   const [typeFilter, setTypeFilter] = useState<SignalType | "all">("all");
   const [directionFilter, setDirectionFilter] = useState<"all" | "bullish" | "bearish">("all");
   const [notify, setNotify] = useState(() => notificationsEnabled());
+  const [intelCategoryFilter, setIntelCategoryFilter] = useState<AlertCategory | "all">("all");
+  const [intelQuery, setIntelQuery] = useState("");
 
   const events = useMemo<SignalRow[]>(
     () => (alerts.signals?.events ?? []) as SignalRow[],
@@ -253,13 +299,50 @@ export function AlertsPage({
 
   const unreadKeys = alerts.triggered.filter((a) => !alerts.read.has(a.key)).map((a) => a.key);
   const corporateEvents = alerts.triggered.filter((a) => a.source === "corporate-event");
-  const ruleAlerts = alerts.triggered.filter((a) => a.source !== "corporate-event");
+  const intelligenceEvents = alerts.triggered.filter((a) => a.source === "intelligence");
+  const ruleAlerts = alerts.triggered.filter(
+    (a) => a.source !== "corporate-event" && a.source !== "intelligence",
+  );
+
+  const intelligenceRecords = useMemo<IntelligenceAlertRecord[]>(
+    () => intelligenceAlertRecords(alerts.intelligence),
+    [alerts.intelligence],
+  );
+  const filteredIntelligence = useMemo(() => {
+    const query = intelQuery.trim().toUpperCase();
+    return intelligenceRecords.filter((record) => {
+      if (intelCategoryFilter !== "all" && record.category !== intelCategoryFilter) {
+        return false;
+      }
+      if (!query) return true;
+      return (
+        (record.symbol?.toUpperCase().includes(query) ?? false) ||
+        record.symbols.some((symbol) => symbol.includes(query)) ||
+        record.title.toUpperCase().includes(query) ||
+        record.detail.toUpperCase().includes(query) ||
+        record.rawType.toUpperCase().includes(query) ||
+        record.label.toUpperCase().includes(query)
+      );
+    });
+  }, [intelligenceRecords, intelCategoryFilter, intelQuery]);
+
+  const openTriggeredAlert = (alert: TriggeredAlert): void => {
+    alerts.markRead([alert.key]);
+    if (!alert.marketWide && alert.symbol && alert.symbol !== "MARKET") {
+      onOpenSymbol(alert.symbol);
+    }
+  };
 
   if (alerts.loading && !alerts.signals) {
     return <Spinner label="Computing signals over every stored series (first run takes a few seconds)" />;
   }
 
-  if (alerts.error && !alerts.signals && corporateEvents.length === 0) {
+  if (
+    alerts.error &&
+    !alerts.signals &&
+    corporateEvents.length === 0 &&
+    !alerts.intelligence
+  ) {
     return (
       <EmptyState title="Signals unavailable">
         {alerts.error}
@@ -272,7 +355,17 @@ export function AlertsPage({
       {alerts.error && !alerts.signals && (
         <Notice tone="warn">
           Signal alerts are unavailable: {alerts.error}. Portfolio events from
-          the corporate ledger are still shown below.
+          the corporate ledger
+          {alerts.intelligence ? " and the intelligence feed" : ""} are still
+          shown below.
+        </Notice>
+      )}
+      {alerts.intelligenceUnavailable && (
+        <Notice tone="warn">
+          Intelligence alert feed unavailable: {alerts.intelligenceUnavailable}{" "}
+          Intelligence rules stay saved and will match as soon as
+          /api/intelligence responds; signal, setup, price and corporate-ledger
+          alerts are unaffected.
         </Notice>
       )}
       <div className="stats-row">
@@ -312,6 +405,19 @@ export function AlertsPage({
             />
           </div>
         </div>
+        <div className="stat">
+          <span className="stat-label">Intelligence feed</span>
+          <span className="stat-value">
+            {alerts.intelligence ? intelligenceRecords.length : "—"}
+          </span>
+          <span className="stat-hint">
+            {alerts.intelligenceUnavailable
+              ? "Unavailable (rules stay saved)"
+              : alerts.intelligence
+                ? `${intelligenceEvents.length} matched · rule-based`
+                : "Waiting for /api/intelligence"}
+          </span>
+        </div>
       </div>
 
       <Notice tone="info">
@@ -331,8 +437,14 @@ export function AlertsPage({
             { value: "brief", label: "Smart brief" },
             { value: "inbox", label: "My alerts", count: alerts.unread },
             { value: "feed", label: "Signal feed", count: events.length },
+            {
+              value: "intelligence",
+              label: "Intelligence",
+              count: alerts.intelligence ? intelligenceRecords.length : undefined,
+            },
             { value: "rsi", label: "RSI 30–50 zone" },
             { value: "rules", label: "Alert rules", count: alerts.rules.filter((r) => r.enabled).length },
+            { value: "catalogue", label: "Catalogue", count: ALERT_TYPE_CATALOGUE.length },
           ]}
         />
 
@@ -381,8 +493,10 @@ export function AlertsPage({
           <div className="stack-sm">
             <div className="row-between">
               <span className="muted small">
-                Alerts that match your rules over the last 5 sessions. Desktop
-                notifications fire once per new alert.
+                Alerts that match your rules: end-of-day signals, trade setups,
+                price levels, corporate-ledger events and the rule-based
+                intelligence feed (when available). Desktop notifications fire
+                once per new alert.
               </span>
               <div className="row">
                 <label className="checkbox" style={{ paddingBottom: 0 }}>
@@ -419,7 +533,8 @@ export function AlertsPage({
             {alerts.triggered.length === 0 ? (
               <EmptyState title="No alerts match your rules yet">
                 Add symbols to your watchlist or portfolio, add a corporate
-                ledger entry, or widen a rule's scope on the Alert rules tab.
+                ledger entry, widen a rule's scope on the Alert rules tab, or
+                check the Intelligence tab when /api/intelligence is available.
               </EmptyState>
             ) : (
               <>
@@ -516,6 +631,238 @@ export function AlertsPage({
                                       : "EOD signal"}
                               </td>
                             </ClickableRow>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {intelligenceEvents.length > 0 && (
+                  <div className="stack-sm">
+                    <div className="row-between">
+                      <strong>Intelligence alerts</strong>
+                      <span className="muted small">
+                        Rule-based from /api/intelligence · {intelligenceEvents.length} matched
+                        {alerts.intelligence?.latestSession
+                          ? ` · session ${alerts.intelligence.latestSession}`
+                          : ""}
+                      </span>
+                    </div>
+                    <div className="table-scroll tall">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th />
+                            <th>Session</th>
+                            <th>Alert</th>
+                            <th>Detail</th>
+                            <th>Source</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {intelligenceEvents.map((alert) => {
+                            const unread = !alerts.read.has(alert.key);
+                            const badgeTone = toneBadge(alert.tone, alert.direction);
+                            return (
+                              <ClickableRow
+                                key={alert.key}
+                                onClick={() => openTriggeredAlert(alert)}
+                              >
+                                <td style={{ width: 18 }}>
+                                  {unread && <span className="dot dot-eod" title="unread" />}
+                                </td>
+                                <td className="muted nowrap">{alert.session || "—"}</td>
+                                <td>
+                                  <Badge tone={badgeTone}>{toneGlyph(badgeTone)}</Badge>{" "}
+                                  <Badge tone="neutral">
+                                    {alert.category
+                                      ? ALERT_CATEGORY_LABEL[alert.category]
+                                      : "Intelligence"}
+                                  </Badge>{" "}
+                                  <strong style={{ fontWeight: unread ? 700 : 500 }}>
+                                    {alert.title}
+                                  </strong>
+                                  <span className="cell-sub">
+                                    {describeAlertType(alert.alertType)}
+                                    {alert.marketWide ? " · market-wide" : ""}
+                                  </span>
+                                </td>
+                                <td className="muted small">{alert.detail}</td>
+                                <td className="muted small nowrap">
+                                  {alert.category === "order-flow"
+                                    ? "EOD proxy · intelligence"
+                                    : "Intelligence · rule-based"}
+                                </td>
+                              </ClickableRow>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {tab === "intelligence" && (
+          <div className="stack-sm">
+            {alerts.intelligenceUnavailable && (
+              <Notice tone="warn">
+                Intelligence feed unavailable: {alerts.intelligenceUnavailable}
+                {alerts.intelligence ? " Showing the last loaded feed below." : ""}
+              </Notice>
+            )}
+            {!alerts.intelligence ? (
+              <EmptyState
+                title="Intelligence feed unavailable"
+                action={
+                  <button
+                    type="button"
+                    className="button button-small"
+                    onClick={() => void alerts.refresh()}
+                  >
+                    Check again
+                  </button>
+                }
+              >
+                {alerts.intelligenceUnavailable ??
+                  "The local API has not returned /api/intelligence yet."}{" "}
+                Signal, setup, price and corporate-ledger alerts keep working
+                without it.
+              </EmptyState>
+            ) : (
+              <>
+                <Notice tone="info">
+                  Rule-based intelligence derived from stored end-of-day
+                  candles, floorsheet and fundamentals — not a live feed and
+                  not advice.{" "}
+                  {alerts.intelligence.basis?.orderFlow
+                    ? `${alerts.intelligence.basis.orderFlow}.`
+                    : ORDER_FLOW_PROXY_NOTE}
+                </Notice>
+                <div className="row-between">
+                  <span className="muted small">
+                    {intelligenceRecords.length} current alert
+                    {intelligenceRecords.length === 1 ? "" : "s"} mapped from
+                    /api/intelligence
+                    {alerts.intelligence.latestSession
+                      ? ` · session ${alerts.intelligence.latestSession}`
+                      : ""}
+                    {alerts.intelligence.generatedAt
+                      ? ` · generated ${formatTimestamp(alerts.intelligence.generatedAt)}`
+                      : ""}
+                    {intelligenceEvents.length > 0
+                      ? ` · ${intelligenceEvents.length} matched by your rules`
+                      : ""}
+                  </span>
+                  <button
+                    type="button"
+                    className="button button-ghost button-small"
+                    onClick={() => void alerts.refresh()}
+                  >
+                    Refresh
+                  </button>
+                </div>
+                <div className="filters">
+                  <label>
+                    <span>Category</span>
+                    <select
+                      value={intelCategoryFilter}
+                      onChange={(event) =>
+                        setIntelCategoryFilter(
+                          event.target.value as AlertCategory | "all",
+                        )
+                      }
+                    >
+                      <option value="all">All categories</option>
+                      {ALERT_CATEGORIES.map((category) => (
+                        <option key={category} value={category}>
+                          {ALERT_CATEGORY_LABEL[category]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="grow">
+                    <span>Search</span>
+                    <input
+                      type="search"
+                      value={intelQuery}
+                      onChange={(event) => setIntelQuery(event.target.value)}
+                      placeholder="Symbol, alert type or text"
+                    />
+                  </label>
+                </div>
+                {filteredIntelligence.length === 0 ? (
+                  <EmptyState
+                    title={
+                      intelligenceRecords.length === 0
+                        ? "No intelligence alerts right now"
+                        : "No intelligence alerts match these filters"
+                    }
+                  >
+                    {intelligenceRecords.length === 0
+                      ? "The endpoint returned no current alert conditions from stored data."
+                      : "Clear the search or choose another category."}
+                  </EmptyState>
+                ) : (
+                  <div className="table-scroll tall">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Session</th>
+                          <th>Category</th>
+                          <th>Symbol</th>
+                          <th>Alert</th>
+                          <th>Detail</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredIntelligence.slice(0, 300).map((record) => {
+                          const cells = (
+                            <>
+                              <td className="muted nowrap">{record.session || "—"}</td>
+                              <td>
+                                <Badge tone={record.tone}>
+                                  {ALERT_CATEGORY_LABEL[record.category]}
+                                </Badge>
+                              </td>
+                              <td>
+                                {record.symbol ? (
+                                  <strong>{record.symbol}</strong>
+                                ) : record.symbols.length > 0 ? (
+                                  <span className="muted small">
+                                    {record.symbols.slice(0, 4).join(", ")}
+                                    {record.symbols.length > 4
+                                      ? ` +${record.symbols.length - 4}`
+                                      : ""}
+                                  </span>
+                                ) : (
+                                  <span className="muted small">Market-wide</span>
+                                )}
+                              </td>
+                              <td>
+                                <strong>{record.title}</strong>
+                                <span className="cell-sub" title={record.rawType}>
+                                  {record.label}
+                                </span>
+                              </td>
+                              <td className="muted small">{record.detail || "—"}</td>
+                            </>
+                          );
+                          return record.symbol ? (
+                            <ClickableRow
+                              key={record.key}
+                              onClick={() => {
+                                if (record.symbol) onOpenSymbol(record.symbol);
+                              }}
+                            >
+                              {cells}
+                            </ClickableRow>
+                          ) : (
+                            <tr key={record.key}>{cells}</tr>
                           );
                         })}
                       </tbody>
@@ -640,13 +987,25 @@ export function AlertsPage({
           </div>
         )}
 
-        {tab === "rules" && <RulesEditor rules={alerts.rules} onChange={alerts.setRules} />}
+        {tab === "rules" && (
+          <RulesEditor
+            rules={alerts.rules}
+            onChange={alerts.setRules}
+            intelligenceUnavailable={alerts.intelligenceUnavailable}
+            intelligenceLoaded={Boolean(alerts.intelligence)}
+            intelligenceCount={intelligenceRecords.length}
+          />
+        )}
+
+        {tab === "catalogue" && <AlertCatalogue />}
       </Card>
 
       <p className="muted small">
         Signals are computed locally from end-of-day candles and are
         research aids, not trading advice. Price alerts use the live
         LTP when the live service responds, otherwise the last end-of-day close.
+        Intelligence alerts are rule-based, derived from stored data, and are
+        never a prediction or live order book.
       </p>
     </div>
   );
@@ -655,9 +1014,15 @@ export function AlertsPage({
 function RulesEditor({
   rules,
   onChange,
+  intelligenceUnavailable = null,
+  intelligenceLoaded = false,
+  intelligenceCount = 0,
 }: {
   rules: AlertRule[];
   onChange: (rules: AlertRule[]) => void;
+  intelligenceUnavailable?: string | null;
+  intelligenceLoaded?: boolean;
+  intelligenceCount?: number;
 }) {
   const [type, setType] = useState<SignalType>("rsi-cross-30");
   const [direction, setDirection] = useState<"bullish" | "bearish" | "any">("bullish");
@@ -669,12 +1034,24 @@ function RulesEditor({
   const [setupConfidence, setSetupConfidence] = useState("60");
   const [setupRiskReward, setSetupRiskReward] = useState("1.5");
   const [setupScope, setSetupScope] = useState<AlertScope>("watch-or-portfolio");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [intelCategory, setIntelCategory] = useState<AlertCategory | "all">("trade");
+  const [intelTypes, setIntelTypes] = useState<string[]>([]);
+  const [intelTone, setIntelTone] = useState<"any" | AlertTone>("any");
+  const [intelScope, setIntelScope] = useState<AlertScope>("watch-or-portfolio");
+  const [intelName, setIntelName] = useState("");
 
   const update = (id: string, patch: Partial<AlertRule>) =>
     onChange(rules.map((rule) => (rule.id === id ? ({ ...rule, ...patch } as AlertRule) : rule)));
 
   return (
     <div className="stack">
+      {intelligenceUnavailable && (
+        <Notice tone="warn">
+          Intelligence feed unavailable: {intelligenceUnavailable} Intelligence
+          rules stay saved and will match as soon as /api/intelligence responds.
+        </Notice>
+      )}
       <div className="table-scroll short">
         <table className="table">
           <thead>
@@ -687,76 +1064,155 @@ function RulesEditor({
             </tr>
           </thead>
           <tbody>
-            {rules.map((rule) => (
-              <tr key={rule.id}>
-                <td>
-                  <input
-                    type="checkbox"
-                    aria-label={`Enable ${rule.label}`}
-                    checked={rule.enabled}
-                    onChange={(event) => update(rule.id, { enabled: event.target.checked })}
-                  />
-                </td>
-                <td>
-                  <strong>{rule.label}</strong>
-                  <span className="cell-sub">
-                    {rule.kind === "signal"
-                      ? SIGNAL_TYPE_LABEL[rule.type]
-                      : rule.kind === "price"
-                        ? `Price ${rule.condition} ${rule.price}`
-                        : `${rule.system === "all" ? "All systems" : SYSTEM_LABELS[rule.system]} · ≥${rule.minConfidence} confidence · ≥${rule.minRiskReward}× R:R`}
-                  </span>
-                </td>
-                <td>
-                  {rule.kind === "signal" ? (
-                    <select
-                      aria-label="Direction"
-                      value={rule.direction}
-                      onChange={(event) => update(rule.id, { direction: event.target.value as "bullish" | "bearish" | "any" })}
-                    >
-                      <option value="bullish">Bullish / up</option>
-                      <option value="bearish">Bearish / down</option>
-                      <option value="any">Either</option>
-                    </select>
-                  ) : rule.kind === "setup" ? (
-                    <span className="muted">
-                      ≥{rule.minConfidence} · ≥{rule.minRiskReward}×
-                    </span>
-                  ) : (
-                    <span className="muted">{rule.condition}</span>
-                  )}
-                </td>
-                <td>
-                  {rule.kind === "signal" || rule.kind === "setup" ? (
-                    <select
-                      aria-label="Scope"
-                      value={rule.scope}
-                      onChange={(event) => update(rule.id, { scope: event.target.value as AlertScope })}
-                    >
-                      {(Object.keys(SCOPE_LABEL) as AlertScope[]).map((value) => (
-                        <option key={value} value={value}>
-                          {SCOPE_LABEL[value]}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <span className="muted">{rule.symbol}</span>
-                  )}
-                </td>
-                <td className="right">
-                  <button
-                    type="button"
-                    className="button button-ghost button-small"
-                    onClick={() => onChange(rules.filter((item) => item.id !== rule.id))}
-                  >
-                    Remove
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {rules.map((rule) => {
+              const isIntelligence = rule.kind === "intelligence";
+              const kindLabel =
+                rule.kind === "signal"
+                  ? "Signal"
+                  : rule.kind === "price"
+                    ? "Price"
+                    : rule.kind === "setup"
+                      ? "Setup"
+                      : "Intelligence";
+              const expanded = isIntelligence && editingId === rule.id;
+              return (
+                <Fragment key={rule.id}>
+                  <tr>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Enable ${rule.label}`}
+                        checked={rule.enabled}
+                        onChange={(event) => update(rule.id, { enabled: event.target.checked })}
+                      />
+                    </td>
+                    <td>
+                      <Badge tone={isIntelligence ? "info" : "neutral"}>{kindLabel}</Badge>{" "}
+                      <strong>{rule.label}</strong>
+                      <span className="cell-sub">
+                        {rule.kind === "signal"
+                          ? SIGNAL_TYPE_LABEL[rule.type]
+                          : rule.kind === "price"
+                            ? `Price ${rule.condition} ${rule.price}`
+                            : rule.kind === "setup"
+                              ? `${rule.system === "all" ? "All systems" : SYSTEM_LABELS[rule.system]} · ≥${rule.minConfidence} confidence · ≥${rule.minRiskReward}× R:R`
+                              : `${rule.category === "all" ? "All categories" : ALERT_CATEGORY_LABEL[rule.category]} · ${
+                                  rule.types.length === 0
+                                    ? "any type"
+                                    : rule.types.map(describeAlertType).join(", ")
+                                }`}
+                      </span>
+                    </td>
+                    <td>
+                      {rule.kind === "signal" ? (
+                        <select
+                          aria-label="Direction"
+                          value={rule.direction}
+                          onChange={(event) => update(rule.id, { direction: event.target.value as "bullish" | "bearish" | "any" })}
+                        >
+                          <option value="bullish">Bullish / up</option>
+                          <option value="bearish">Bearish / down</option>
+                          <option value="any">Either</option>
+                        </select>
+                      ) : rule.kind === "setup" ? (
+                        <span className="muted">
+                          ≥{rule.minConfidence} · ≥{rule.minRiskReward}×
+                        </span>
+                      ) : rule.kind === "price" ? (
+                        <span className="muted">{rule.condition}</span>
+                      ) : (
+                        <select
+                          aria-label="Tone filter"
+                          value={rule.tone ?? "any"}
+                          onChange={(event) =>
+                            update(rule.id, {
+                              tone: event.target.value as "any" | AlertTone,
+                            })
+                          }
+                        >
+                          {(Object.keys(TONE_LABEL) as Array<"any" | AlertTone>).map((value) => (
+                            <option key={value} value={value}>
+                              {TONE_LABEL[value]}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </td>
+                    <td>
+                      {rule.kind === "signal" || rule.kind === "setup" || rule.kind === "intelligence" ? (
+                        <select
+                          aria-label="Scope"
+                          value={rule.scope}
+                          onChange={(event) => update(rule.id, { scope: event.target.value as AlertScope })}
+                        >
+                          {(Object.keys(SCOPE_LABEL) as AlertScope[]).map((value) => (
+                            <option key={value} value={value}>
+                              {SCOPE_LABEL[value]}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="muted">{rule.symbol}</span>
+                      )}
+                    </td>
+                    <td className="right">
+                      <div className="row" style={{ justifyContent: "flex-end", flexWrap: "nowrap", gap: 6 }}>
+                        {isIntelligence && (
+                          <button
+                            type="button"
+                            className="button button-ghost button-small"
+                            onClick={() => setEditingId(expanded ? null : rule.id)}
+                          >
+                            {expanded ? "Close" : "Edit rule"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="button button-ghost button-small"
+                          onClick={() => onChange(rules.filter((item) => item.id !== rule.id))}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
+
+      {(() => {
+        const editingRule = rules.find((rule) => rule.id === editingId);
+        if (!editingRule || editingRule.kind !== "intelligence") return null;
+        return (
+          <div
+            className="stack-sm"
+            style={{
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius-sm)",
+              padding: "10px 12px",
+              background: "var(--bg-elevated)",
+            }}
+          >
+            <div className="row-between">
+              <strong>Editing intelligence rule: {editingRule.label}</strong>
+              <button
+                type="button"
+                className="button button-ghost button-small"
+                onClick={() => setEditingId(null)}
+              >
+                Done
+              </button>
+            </div>
+            <IntelligenceRuleEditor
+              rule={editingRule}
+              onChange={(patch) => update(editingRule.id, patch)}
+            />
+          </div>
+        );
+      })()}
 
       <div className="grid two">
         <div className="stack-sm">
@@ -943,14 +1399,403 @@ function RulesEditor({
         </p>
       </div>
 
+      <div className="stack-sm">
+        <div className="row-between">
+          <strong>Add an intelligence alert rule</strong>
+          <span className="muted small">
+            Consumes GET /api/intelligence (rule-based, derived from stored data)
+            {intelligenceLoaded
+              ? ` · ${intelligenceCount} current alert${intelligenceCount === 1 ? "" : "s"}`
+              : ""}
+          </span>
+        </div>
+        <p className="muted small">
+          Intelligence rules consume the mapped alerts and market feed (trade
+          setups, corporate actions, fundamentals, risk, psychology and EOD
+          order-flow proxies). Leave types empty to match every alert in the
+          category. Order-flow rules only match EOD proxies — never live order
+          book, depth or bid/ask.
+        </p>
+        <div className="form-grid">
+          <label>
+            <span>Category</span>
+            <select
+              value={intelCategory}
+              onChange={(event) => {
+                setIntelCategory(event.target.value as AlertCategory | "all");
+                setIntelTypes([]);
+              }}
+            >
+              <option value="all">All categories</option>
+              {ALERT_CATEGORIES.map((category) => (
+                <option key={category} value={category}>
+                  {ALERT_CATEGORY_LABEL[category]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Tone filter</span>
+            <select
+              value={intelTone}
+              onChange={(event) => setIntelTone(event.target.value as "any" | AlertTone)}
+            >
+              {(Object.keys(TONE_LABEL) as Array<"any" | AlertTone>).map((value) => (
+                <option key={value} value={value}>
+                  {TONE_LABEL[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Scope</span>
+            <select
+              value={intelScope}
+              onChange={(event) => setIntelScope(event.target.value as AlertScope)}
+            >
+              {(Object.keys(SCOPE_LABEL) as AlertScope[]).map((value) => (
+                <option key={value} value={value}>
+                  {SCOPE_LABEL[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Rule name (optional)</span>
+            <input
+              value={intelName}
+              placeholder="Auto from category & types"
+              onChange={(event) => setIntelName(event.target.value)}
+            />
+          </label>
+        </div>
+        <AlertTypePicker
+          category={intelCategory}
+          types={intelTypes}
+          onChange={setIntelTypes}
+        />
+        <div className="row">
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              const categoryLabel =
+                intelCategory === "all"
+                  ? "Any intelligence alert"
+                  : ALERT_CATEGORY_LABEL[intelCategory];
+              const typesLabel =
+                intelCategory !== "all" && intelTypes.length > 0
+                  ? `: ${intelTypes.map(describeAlertType).join(", ")}`
+                  : "";
+              const toneLabel =
+                intelTone === "any" ? "" : ` · ${TONE_LABEL[intelTone]}`;
+              const label =
+                intelName.trim() ||
+                `${categoryLabel}${typesLabel}${toneLabel} · ${SCOPE_LABEL[intelScope]}`;
+              onChange([
+                ...rules,
+                {
+                  id: crypto.randomUUID(),
+                  kind: "intelligence",
+                  enabled: true,
+                  category: intelCategory,
+                  types: intelCategory === "all" ? [] : intelTypes,
+                  scope: intelScope,
+                  tone: intelTone,
+                  label,
+                },
+              ]);
+              setIntelName("");
+              setIntelTypes([]);
+            }}
+          >
+            Add intelligence rule
+          </button>
+          <span className="muted small">
+            Rules with no types selected match every alert in the category.
+          </span>
+        </div>
+      </div>
+
       <div className="row">
         <button type="button" className="button button-ghost button-small" onClick={() => onChange(DEFAULT_RULES)}>
           Restore default rules
         </button>
         <span className="muted small">
-          Defaults include the client's RSI 30 and RSI 50 cross alerts for all active equities.
+          Defaults include the client's RSI 30 and RSI 50 cross alerts plus
+          BUY/SELL setups, TP1/TP2/stop hits, upcoming corporate actions,
+          EPS/net-profit changes, high-risk warnings and panic/greed psychology.
         </span>
       </div>
+    </div>
+  );
+}
+
+const DEFAULT_COVERED_TYPES = new Set<string>(
+  ALERT_TYPE_CATALOGUE.filter((info) =>
+    DEFAULT_RULES.some(
+      (rule) =>
+        rule.kind === "intelligence" &&
+        rule.enabled &&
+        (rule.category === "all" || rule.category === info.category) &&
+        (rule.types.length === 0 || rule.types.includes(info.type)),
+    ),
+  ).map((info) => info.type),
+);
+
+function AlertTypePicker({
+  category,
+  types,
+  onChange,
+}: {
+  category: AlertCategory | "all";
+  types: string[];
+  onChange: (types: string[]) => void;
+}) {
+  if (category === "all") {
+    return (
+      <p className="muted small">
+        Choose a category to filter by specific alert types. With “All
+        categories”, the rule matches every intelligence alert unless a tone
+        filter is set.
+      </p>
+    );
+  }
+  const options = alertTypesForCategory(category);
+  return (
+    <div className="stack-sm">
+      <div className="row-between">
+        <span className="muted small">
+          Specific types (leave none selected to match every{" "}
+          {ALERT_CATEGORY_LABEL[category]} alert)
+        </span>
+        {types.length > 0 && (
+          <button
+            type="button"
+            className="button button-ghost button-small"
+            onClick={() => onChange([])}
+          >
+            Clear types
+          </button>
+        )}
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        {options.map((info) => {
+          const selected = types.includes(info.type);
+          return (
+            <button
+              key={info.type}
+              type="button"
+              className="toggle-chip"
+              aria-pressed={selected}
+              title={info.description}
+              onClick={() =>
+                onChange(
+                  selected
+                    ? types.filter((value) => value !== info.type)
+                    : [...types, info.type],
+                )
+              }
+            >
+              {info.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function IntelligenceRuleEditor({
+  rule,
+  onChange,
+}: {
+  rule: IntelligenceRule;
+  onChange: (patch: Partial<IntelligenceRule>) => void;
+}) {
+  return (
+    <div className="stack-sm" style={{ padding: "4px 0" }}>
+      <div className="form-grid">
+        <label>
+          <span>Rule name</span>
+          <input
+            value={rule.label}
+            onChange={(event) => onChange({ label: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>Category</span>
+          <select
+            value={rule.category}
+            onChange={(event) => {
+              const category = event.target.value as AlertCategory | "all";
+              onChange({ category, types: [] });
+            }}
+          >
+            <option value="all">All categories</option>
+            {ALERT_CATEGORIES.map((category) => (
+              <option key={category} value={category}>
+                {ALERT_CATEGORY_LABEL[category]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Tone filter</span>
+          <select
+            value={rule.tone ?? "any"}
+            onChange={(event) =>
+              onChange({ tone: event.target.value as "any" | AlertTone })
+            }
+          >
+            {(Object.keys(TONE_LABEL) as Array<"any" | AlertTone>).map((value) => (
+              <option key={value} value={value}>
+                {TONE_LABEL[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Scope</span>
+          <select
+            value={rule.scope}
+            onChange={(event) =>
+              onChange({ scope: event.target.value as AlertScope })
+            }
+          >
+            {(Object.keys(SCOPE_LABEL) as AlertScope[]).map((value) => (
+              <option key={value} value={value}>
+                {SCOPE_LABEL[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <AlertTypePicker
+        category={rule.category}
+        types={rule.types}
+        onChange={(types) => onChange({ types })}
+      />
+      <p className="muted small">
+        For intelligence rules, “All active equities” matches every alert in
+        the feed, including market-wide rows.
+      </p>
+    </div>
+  );
+}
+
+function AlertCatalogue() {
+  const [category, setCategory] = useState<AlertCategory | "all">("all");
+  const [query, setQuery] = useState("");
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toUpperCase();
+    return ALERT_TYPE_CATALOGUE.filter((info) => {
+      if (category !== "all" && info.category !== category) return false;
+      if (!q) return true;
+      return (
+        info.type.toUpperCase().includes(q) ||
+        info.label.toUpperCase().includes(q) ||
+        info.description.toUpperCase().includes(q) ||
+        ALERT_CATEGORY_LABEL[info.category].toUpperCase().includes(q) ||
+        info.aliases.some((alias) => alias.toUpperCase().includes(q))
+      );
+    });
+  }, [category, query]);
+
+  return (
+    <div className="stack">
+      <Notice tone="info">
+        Client alert catalogue for the intelligence feed. A rule with no
+        specific types selected matches every alert in its category.{" "}
+        {ORDER_FLOW_PROXY_NOTE} Alerts are derived from stored data and are not
+        advice or predictions.
+      </Notice>
+      <div className="filters">
+        <label>
+          <span>Category</span>
+          <select
+            value={category}
+            onChange={(event) =>
+              setCategory(event.target.value as AlertCategory | "all")
+            }
+          >
+            <option value="all">All categories ({ALERT_TYPE_CATALOGUE.length})</option>
+            {ALERT_CATEGORIES.map((value) => (
+              <option key={value} value={value}>
+                {ALERT_CATEGORY_LABEL[value]} ({alertTypesForCategory(value).length})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grow">
+          <span>Search</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Label, type slug or description"
+          />
+        </label>
+        <span className="muted small">
+          {filtered.length} of {ALERT_TYPE_CATALOGUE.length} alert types
+        </span>
+      </div>
+      {filtered.length === 0 ? (
+        <EmptyState title="No alert types match" />
+      ) : (
+        <div className="table-scroll tall">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th>Type</th>
+                <th>Friendly label &amp; description</th>
+                <th>Default rules</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((info) => (
+                <tr key={info.type}>
+                  <td>
+                    <Badge tone={info.category === "order-flow" ? "warn" : "neutral"}>
+                      {ALERT_CATEGORY_LABEL[info.category]}
+                    </Badge>
+                  </td>
+                  <td>
+                    <span className="mono">{info.type}</span>
+                  </td>
+                  <td>
+                    <strong>{info.label}</strong>
+                    <span className="cell-sub">{info.description}</span>
+                  </td>
+                  <td>
+                    {DEFAULT_COVERED_TYPES.has(info.type) ? (
+                      <Badge tone="good">enabled default</Badge>
+                    ) : (
+                      <span className="muted small">available</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <details className="card-footer">
+        <summary>Alert family descriptions &amp; honesty notes</summary>
+        <div className="card-footer-body stack-sm">
+          {ALERT_CATEGORIES.map((value) => (
+            <div key={value}>
+              <Badge tone={value === "order-flow" ? "warn" : "neutral"}>
+                {ALERT_CATEGORY_LABEL[value]}
+              </Badge>{" "}
+              <span className="muted small">{ALERT_CATEGORY_DESCRIPTION[value]}</span>
+            </div>
+          ))}
+          <p className="muted small">{ORDER_FLOW_PROXY_NOTE}</p>
+        </div>
+      </details>
     </div>
   );
 }
