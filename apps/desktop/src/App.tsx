@@ -664,6 +664,7 @@ export function App() {
         initialTab={intelRoute.tab}
         initialSymbol={intelRoute.symbol ?? undefined}
         onOpenSymbol={openSymbol}
+        onNavigate={navigate}
         companies={companiesState.data?.companies ?? []}
       />
     );

@@ -219,20 +219,48 @@ function buildPlan(
   }
 
   candidates.sort((a, b) => a.distance - b.distance);
+  const risk = Math.abs(entry - stop);
+  // Next-liquidity clusters can sit inside the stop distance (sub-1R). For a
+  // 3–10 session swing plan, keep those as evidence but only publish targets
+  // that at least clear the trade's own risk when a meaningful one exists.
+  const meaningful =
+    risk > 0 ? candidates.filter((candidate) => candidate.distance >= risk) : candidates;
+  const pool = meaningful.length > 0 ? meaningful : candidates;
   const chosen: Candidate[] = [];
-  for (const candidate of candidates) {
+  for (const candidate of pool) {
     if (chosen.length >= 3) break;
     const duplicate = chosen.some(
       (kept) => Math.abs(kept.price - candidate.price) / kept.price <= 0.005,
     );
     if (!duplicate) chosen.push(candidate);
   }
+  if (risk > 0) {
+    const direction = buy ? 1 : -1;
+    for (const multiple of [3.5, 5, 7]) {
+      if (chosen.length >= 3) break;
+      const price = entry + direction * multiple * risk;
+      const last = chosen.at(-1)?.price;
+      if (last !== undefined && (buy ? price <= last : price >= last)) continue;
+      if (
+        chosen.some(
+          (kept) => Math.abs(kept.price - price) / kept.price <= 0.005,
+        )
+      ) {
+        continue;
+      }
+      chosen.push({
+        price,
+        basis: `${multiple}R projection`,
+        distance: Math.abs(price - entry),
+        pool: null,
+      });
+    }
+  }
   const targets = chosen.map((candidate) => round(candidate.price));
   const targetBases = chosen.map((candidate) => candidate.basis);
   const liquidityUsed = chosen
     .map((candidate) => candidate.pool)
     .filter((pool): pool is LiquidityPool => pool !== null);
-  const risk = Math.abs(entry - stop);
   const reward = targets.length > 0 ? Math.abs(targets[0]! - entry) : 0;
   const riskReward = risk > 0 && reward > 0 ? round(reward / risk, 2) : null;
   return {
@@ -385,9 +413,6 @@ function evaluateTripleBottomFvg(ctx: StrategyContext): ChartStrategyConfluence 
     const lowPoints = pattern.points.filter((point) => point.kind === "low");
     const highPoints = pattern.points.filter((point) => point.kind === "high");
     const buffer = 0.25 * ctx.atrValue;
-    const stop = buy
-      ? (lowPoints.length > 0 ? Math.min(...lowPoints.map((p) => p.price)) : Math.min(...pattern.points.map((p) => p.price))) - buffer
-      : (highPoints.length > 0 ? Math.max(...highPoints.map((p) => p.price)) : Math.max(...pattern.points.map((p) => p.price))) + buffer;
 
     const gap = ctx.smc.fairValueGaps
       .filter(
@@ -412,6 +437,17 @@ function evaluateTripleBottomFvg(ctx: StrategyContext): ChartStrategyConfluence 
       }
       continue;
     }
+    // Stop sits beyond the nearer of the FVG boundary and the pattern extreme
+    // (with a 0.25×ATR buffer), never on the wrong side of entry. The image's
+    // triple-bottom stop is below the breakout/FVG retest, not the old base.
+    const patternExtreme = buy
+      ? (lowPoints.length > 0 ? Math.min(...lowPoints.map((p) => p.price)) : Math.min(...pattern.points.map((p) => p.price))) - buffer
+      : (highPoints.length > 0 ? Math.max(...highPoints.map((p) => p.price)) : Math.max(...pattern.points.map((p) => p.price))) + buffer;
+    const fvgBoundary = buy ? gap.low - buffer : gap.high + buffer;
+    const rawStop = buy ? Math.max(patternExtreme, fvgBoundary) : Math.min(patternExtreme, fvgBoundary);
+    const stop = buy
+      ? Math.min(rawStop, entry - buffer)
+      : Math.max(rawStop, entry + buffer);
     const structure = structureEvidence(ctx, side, pattern.startIndex);
     const measured = isNum(pattern.target)
       ? [{ price: pattern.target, basis: "measured move (pattern height)" }]
@@ -431,7 +467,7 @@ function evaluateTripleBottomFvg(ctx: StrategyContext): ChartStrategyConfluence 
       measured,
       ctx,
       confidenceBase,
-      `${pattern.name} (${pattern.status}, ${pattern.endIndex}) with ${gap.kind} FVG [${fmt(gap.low)}, ${fmt(gap.high)}]${structure.length > 0 ? ` and ${structure[0]!.label}` : ""}. Entry at the neckline ${fmt(entry)}; stop beyond the pattern extreme.`,
+      `${pattern.name} (${pattern.status}, ${pattern.endIndex}) with ${gap.kind} FVG [${fmt(gap.low)}, ${fmt(gap.high)}]${structure.length > 0 ? ` and ${structure[0]!.label}` : ""}. Entry at the neckline ${fmt(entry)}; stop beyond the nearer of the FVG boundary and the pattern extreme (0.25×ATR buffer).`,
       [
         {
           kind: "pattern",

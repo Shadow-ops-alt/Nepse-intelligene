@@ -58,6 +58,7 @@ import {
   type FundamentalOverviewResponse,
   type IntelligenceOverviewResponse,
   type IntelligenceStockDetail,
+  type IntelligenceStockSummary,
   type ReversalBias,
   type ReversalSignalId,
   type ReversalSignalStatus,
@@ -200,6 +201,7 @@ export interface DecisionIntelligenceDeps {
       namespace: string,
       symbol: string,
     ): Promise<IntelligenceStockDetail | null>;
+    getSummaries(namespace: string): Promise<IntelligenceStockSummary[]>;
   };
   /** Existing cached Fundamental Master Engine overview for valuation/bonus groupings. */
   fundamentals: {
@@ -385,6 +387,30 @@ function rowFactsFromDetail(detail: IntelligenceStockDetail): BoardRowFacts {
   };
 }
 
+function rowFactsFromSummary(summary: IntelligenceStockSummary): BoardRowFacts {
+  return {
+    symbol: summary.symbol,
+    name: summary.name,
+    sector: summary.sector,
+    price: summary.price,
+    changePercent: summary.changePercent,
+    score: summary.score,
+    riskScore: summary.riskScore,
+    verdict: summary.verdict,
+    side: summary.side,
+    strategy: summary.strategy,
+    entry: summary.entry,
+    stop: summary.stop,
+    targets: summary.targets,
+    riskReward: summary.riskReward,
+    smartMoney: summary.smartMoney,
+    breakout: summary.breakout,
+    fundamentalScore: summary.fundamentalScore,
+    hasSetup: summary.strategy !== null,
+    reasons: summary.reasons,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Board builder
 // ---------------------------------------------------------------------------
@@ -401,11 +427,24 @@ async function buildBoard(
     ...new Set(activeEquities.map((company) => normalizeSymbol(company.symbol))),
   ].sort((a, b) => a.localeCompare(b));
 
+  // The overview pass already computed one summary per active equity. Reusing
+  // those summaries avoids re-running the heavy per-symbol detail detectors
+  // N times (the previous loop took ~80s on the live archive).
+  const summaries = await deps.intelligence.getSummaries(namespace);
+  const summaryBySymbol = new Map(
+    summaries.map((summary) => [normalizeSymbol(summary.symbol), summary]),
+  );
   const rowFacts: BoardRowFacts[] = [];
   for (const symbol of symbols) {
+    const summary = summaryBySymbol.get(symbol);
+    if (summary) {
+      rowFacts.push(rowFactsFromSummary(summary));
+      continue;
+    }
+    // A handful of active equities (stale/no candles) are missing from the
+    // screener summaries; fall back to the single-symbol detail for only those.
     const detail = await deps.intelligence.getStockDetail(namespace, symbol);
-    if (!detail) continue;
-    rowFacts.push(rowFactsFromDetail(detail));
+    if (detail) rowFacts.push(rowFactsFromDetail(detail));
   }
   const rows = buildBoardRows(rowFacts);
 

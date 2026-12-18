@@ -409,12 +409,12 @@ export const FUNDAMENTAL_RATINGS: readonly FundamentalRating[] = [
 ] as const;
 
 export const FUNDAMENTAL_RATING_SCALE: readonly FundamentalRatingBand[] = [
-  { min: 85, max: 100, label: "Excellent" },
-  { min: 75, max: 84.99, label: "Very Strong" },
-  { min: 65, max: 74.99, label: "Strong" },
-  { min: 45, max: 64.99, label: "Average" },
-  { min: 30, max: 44.99, label: "Weak" },
-  { min: 0, max: 29.99, label: "Very Weak" },
+  { min: 90, max: 100, label: "Excellent" },
+  { min: 80, max: 89.99, label: "Very Strong" },
+  { min: 70, max: 79.99, label: "Strong" },
+  { min: 60, max: 69.99, label: "Average" },
+  { min: 40, max: 59.99, label: "Weak" },
+  { min: 0, max: 39.99, label: "Very Weak" },
   // Unrated is assigned when the score is null (coverage gate failed); the
   // 0-0 entry documents the label in the scale without a rated range.
   { min: 0, max: 0, label: "Unrated" },
@@ -1811,11 +1811,11 @@ export function isActiveEquity(
 export function ratingForScore(score: number | null): FundamentalRating {
   if (score === null || !Number.isFinite(score)) return "Unrated";
   const clamped = clamp(score, 0, 100);
-  if (clamped >= 85) return "Excellent";
-  if (clamped >= 75) return "Very Strong";
-  if (clamped >= 65) return "Strong";
-  if (clamped >= 45) return "Average";
-  if (clamped >= 30) return "Weak";
+  if (clamped >= 90) return "Excellent";
+  if (clamped >= 80) return "Very Strong";
+  if (clamped >= 70) return "Strong";
+  if (clamped >= 60) return "Average";
+  if (clamped >= 40) return "Weak";
   return "Very Weak";
 }
 

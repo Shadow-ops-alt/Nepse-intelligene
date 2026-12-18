@@ -302,6 +302,18 @@ export function DashboardPage({
           primary: true,
         },
         {
+          title: "Fundamental Engine",
+          description: "15-module fundamentals, valuation, finder lists and rankings",
+          path: "/intelligence/fundamental",
+          icon: "Sigma",
+        },
+        {
+          title: "Decision Board",
+          description: "Six rule-based states, 12 scanner menus and swing setups",
+          path: "/intelligence/decision",
+          icon: "Alert",
+        },
+        {
           title: "Stocks Pro",
           description: "Full signal board and market leaders",
           path: "/stocks-pro",

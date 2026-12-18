@@ -213,16 +213,16 @@ describe("fundamental rating scale and coverage gate", () => {
       "Unrated",
     ]);
     expect(ratingForScore(100)).toBe("Excellent");
-    expect(ratingForScore(85)).toBe("Excellent");
-    expect(ratingForScore(84)).toBe("Very Strong");
-    expect(ratingForScore(75)).toBe("Very Strong");
-    expect(ratingForScore(74)).toBe("Strong");
-    expect(ratingForScore(65)).toBe("Strong");
-    expect(ratingForScore(64)).toBe("Average");
-    expect(ratingForScore(45)).toBe("Average");
-    expect(ratingForScore(44)).toBe("Weak");
-    expect(ratingForScore(30)).toBe("Weak");
-    expect(ratingForScore(29)).toBe("Very Weak");
+    expect(ratingForScore(90)).toBe("Excellent");
+    expect(ratingForScore(89)).toBe("Very Strong");
+    expect(ratingForScore(80)).toBe("Very Strong");
+    expect(ratingForScore(79)).toBe("Strong");
+    expect(ratingForScore(70)).toBe("Strong");
+    expect(ratingForScore(69)).toBe("Average");
+    expect(ratingForScore(60)).toBe("Average");
+    expect(ratingForScore(59)).toBe("Weak");
+    expect(ratingForScore(40)).toBe("Weak");
+    expect(ratingForScore(39)).toBe("Very Weak");
     expect(ratingForScore(0)).toBe("Very Weak");
     expect(ratingForScore(null)).toBe("Unrated");
     expect(ratingForScore(Number.NaN)).toBe("Unrated");

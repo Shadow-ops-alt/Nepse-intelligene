@@ -232,4 +232,10 @@ export type IntelligenceTabId =
   | "stock"
   | "watchlists"
   | "risk"
-  | "learning";
+  | "learning"
+  | "fundamental"
+  | "decision"
+  | "reversals"
+  | "swing"
+  | "news"
+  | "assistant";

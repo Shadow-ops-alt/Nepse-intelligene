@@ -59,7 +59,7 @@ export const ASSISTANT_QUESTIONS: readonly QuestionDef[] = [
   {
     id: "strongest",
     label: "Today's strongest stocks",
-    hint: "Top Trade Quality Score rows from /api/intelligence",
+    hint: "Top buy-side rows from the Decision Board (Strong Buy Setup / Swing Suitable)",
   },
   {
     id: "near-support",
@@ -349,58 +349,126 @@ function buildStrongest(ctx: AnswerContext): QuestionAnswer {
   const base = baseAnswer(
     "strongest",
     "Today's strongest stocks",
-    "Top 10 rows ranked by the stored Trade Quality Score (0–100) from GET /api/intelligence topStocks — highest score first, symbol as tie-break. The score is a rule-based composite of available EOD evidence; inputs that are not stored are excluded, not estimated.",
-    "GET /api/intelligence · topStocks",
+    "Top 10 buy-side rows ranked by the stored Trade Quality Score (0–100) from the Decision Board (GET /api/intelligence/board): STRONG_BUY_SETUP and SWING_SUITABLE states, highest score first, symbol as tie-break. Sell/distribution rows are excluded so a bearish setup cannot top a 'strongest stocks' list. The score is a rule-based composite of available EOD evidence; inputs that are not stored are excluded, not estimated.",
+    "GET /api/intelligence/board · rows (buy-side states)",
   );
-  base.retryKey = "overview";
+  base.retryKey = "board";
+  const board = ctx.board;
+  if (board.data) {
+    const rows = safeArray(board.data.rows);
+    const eligibleStates = new Set(["STRONG_BUY_SETUP", "SWING_SUITABLE"]);
+    const eligible = rows.filter(
+      (row) => row.side === "buy" && eligibleStates.has(row.state),
+    );
+    const strongest = eligible
+      .slice()
+      .sort(
+        (a, b) =>
+          (a.state === "STRONG_BUY_SETUP" ? 0 : 1) -
+            (b.state === "STRONG_BUY_SETUP" ? 0 : 1) ||
+          (b.score ?? 0) - (a.score ?? 0) ||
+          a.symbol.localeCompare(b.symbol),
+      )
+      .slice(0, 10);
+    const counts = board.data.stateCounts;
+    const answerRows = strongest.map((row, index) => ({
+      ...boardRowAnswerRow(row, {
+        metric: `Score ${row.score}/100 · ${row.stateLabel}`,
+      }),
+      detail: `#${index + 1} · ${row.stateLabel} · ${row.strategy ?? "No setup detected"} · ${row.verdict}`,
+    }));
+    return {
+      ...base,
+      status: "ready",
+      retryKey: null,
+      stats: [
+        {
+          label: "Scanned",
+          value:
+            board.data.scope?.rows != null
+              ? numText(board.data.scope.rows, 0)
+              : "Unknown",
+        },
+        {
+          label: "Strong buy setups",
+          value: counts?.STRONG_BUY_SETUP != null ? numText(counts.STRONG_BUY_SETUP, 0) : "Unknown",
+        },
+        {
+          label: "Swing suitable",
+          value: counts?.SWING_SUITABLE != null ? numText(counts.SWING_SUITABLE, 0) : "Unknown",
+        },
+        { label: "Buy-side rows considered", value: numText(eligible.length, 0) },
+      ],
+      sections: [
+        {
+          title: "Top 10 buy-side stocks (Strong Buy Setup / Swing Suitable)",
+          note: "Rule-based ranking from stored data; not a forecast. Sell/distribution rows are excluded.",
+          rows: answerRows,
+        },
+      ],
+      considered: eligible.length,
+      notes: [
+        `Latest stored session: ${board.data.latestSession ?? "Unknown"}.`,
+        ...(eligible.length === 0
+          ? ["No row currently qualifies as STRONG_BUY_SETUP or SWING_SUITABLE under the documented board rules; nothing is relabelled to fill the list."]
+          : []),
+        "State rules: STRONG_BUY_SETUP = BUY WATCH, buy side, score ≥ 65, risk not High; SWING_SUITABLE = BUY/ACCUMULATION WATCH, buy side, score ≥ 45, risk not High (not already strong). Not advice.",
+      ],
+    };
+  }
+
+  // The board endpoint is absent or failed; fall back to the overview's
+  // buy-side rows only, never presenting a sell setup as a strong stock.
   const res = ctx.overview;
   if (!res.data) {
-    if (res.loading) return loadingAnswer(base);
+    if (board.loading || res.loading) return loadingAnswer(base);
     return unavailableAnswer(
       base,
-      endpointUnavailableReason("/api/intelligence", res.error),
-      "overview",
+      board.error
+        ? endpointUnavailableReason("/api/intelligence/board", board.error)
+        : endpointUnavailableReason("/api/intelligence", res.error),
+      "board",
     );
   }
   const data = res.data;
-  const stocks = safeArray(data.topStocks)
+  const stocks = safeArray(data.topStocks).filter(
+    (stock) => stock.side === "buy",
+  );
+  const strongest = stocks
     .slice()
     .sort(
       (a, b) =>
         (b.score ?? 0) - (a.score ?? 0) || a.symbol.localeCompare(b.symbol),
-    );
-  const strongest = stocks.slice(0, 10);
+    )
+    .slice(0, 10);
   const counts = data.counts;
   const rows = strongest.map((stock, index) => ({
     ...overviewStockAnswerRow(stock, {
       metric: `Score ${stock.score}/100 · rank #${index + 1}`,
     }),
-    detail: `#${index + 1} · ${stock.strategy ?? "No setup detected"} · ${stock.horizon}`,
+    detail: `#${index + 1} · ${stock.verdict} · ${stock.strategy ?? "No setup detected"} · ${stock.horizon}`,
   }));
   return {
     ...base,
+    source: "GET /api/intelligence · topStocks (buy-side only fallback; board unavailable)",
     status: "ready",
     retryKey: null,
     stats: [
       { label: "Scanned", value: counts?.scanned != null ? numText(counts.scanned, 0) : "Unknown" },
-      { label: "Strong", value: counts?.strong != null ? numText(counts.strong, 0) : "Unknown" },
-      { label: "Watch", value: counts?.watch != null ? numText(counts.watch, 0) : "Unknown" },
-      { label: "Ranked top list", value: String(stocks.length) },
+      { label: "Buy-side top rows", value: numText(stocks.length, 0) },
+      { label: "Ranked", value: numText(strongest.length, 0) },
     ],
     sections: [
       {
-        title: "Top 10 strongest by stored score",
-        note: "Rule-based ranking from stored data; not a forecast.",
+        title: "Top 10 buy-side stocks from the stored top list (board unavailable)",
+        note: "Fallback: the full Decision Board was unavailable, so only buy-side rows from the 25-row top list are ranked.",
         rows,
       },
     ],
     considered: stocks.length,
     notes: [
       `Latest stored session: ${data.latestSession ?? "Unknown"}.`,
-      ...(strongest.length === 0
-        ? ["The overview returned no ranked top stocks for this snapshot."]
-        : []),
-      "Status labels: Strong = score ≥ 75; Watch = 55–74 (stored thresholds).",
+      "Sell/distribution rows are excluded. Open the Decision Board when available for full-universe states and counts.",
     ],
   };
 }

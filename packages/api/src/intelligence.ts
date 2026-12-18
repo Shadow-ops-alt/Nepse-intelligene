@@ -111,6 +111,8 @@ export interface IntelligenceService {
     namespace: string,
     symbol: string,
   ): Promise<IntelligenceStockDetail | null>;
+  /** All scanned summaries (not just top 25) from the cached overview pass. */
+  getSummaries(namespace: string): Promise<IntelligenceStockSummary[]>;
 }
 
 const STOCKS_PRO_OPTIONS: SignalDeskOptions = {
@@ -577,6 +579,7 @@ interface Universe {
   market: UniverseMarketContext;
   marketRisk: MarketRiskContext;
   overview?: IntelligenceOverviewResponse;
+  summaries?: IntelligenceStockSummary[];
   summaryBySymbol?: Map<string, IntelligenceStockSummary>;
   detailCache: Map<string, IntelligenceStockDetail>;
 }
@@ -1655,6 +1658,7 @@ function computeOverview(
     unavailable,
   };
   universe.overview = response;
+  universe.summaries = summaries;
   universe.summaryBySymbol = summaryBySymbol;
   return response;
 }
@@ -1956,6 +1960,13 @@ export function createIntelligenceService(
       if (!trimmed) return null;
       const universe = await ensureUniverse(namespace);
       return computeStockDetail(deps, universe, namespace, trimmed.toUpperCase());
+    },
+    async getSummaries(
+      namespace: string,
+    ): Promise<IntelligenceStockSummary[]> {
+      const universe = await ensureUniverse(namespace);
+      if (!universe.summaries) await computeOverview(deps, universe);
+      return universe.summaries ?? [];
     },
   };
 }

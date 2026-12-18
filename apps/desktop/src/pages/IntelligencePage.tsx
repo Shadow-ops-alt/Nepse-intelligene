@@ -21,17 +21,25 @@ import { StockDetailTab } from "../intelligence/StockDetailTab";
 import { WatchlistsTab } from "../intelligence/WatchlistsTab";
 import { RiskTab } from "../intelligence/RiskTab";
 import { LearningTab } from "../intelligence/LearningTab";
+import { FundamentalEnginePanel } from "../intelligence/fundamental/FundamentalEnginePanel";
+import { DecisionBoardPanel } from "../intelligence/decision/DecisionBoardPanel";
+import { ReversalsPanel } from "../intelligence/decision/ReversalsPanel";
+import { SwingPanel } from "../intelligence/decision/SwingPanel";
+import { NewsPanel } from "../intelligence/news/NewsPanel";
+import { AssistantPanel } from "../intelligence/assistant/AssistantPanel";
 import "../intelligence.css";
 
 export function IntelligencePage({
   initialTab = "overview",
   initialSymbol,
   onOpenSymbol,
+  onNavigate,
   companies = [],
 }: {
   initialTab?: IntelligenceTabId;
   initialSymbol?: string;
   onOpenSymbol: (symbol: string) => void;
+  onNavigate?: (path: string) => void;
   companies?: Company[];
 }) {
   const state = useIntelligenceOverview();
@@ -60,7 +68,13 @@ export function IntelligencePage({
     (next: IntelligenceTabId) => {
       setTab(next);
       const symbolForHash =
-        next === "stock" || next === "risk"
+        next === "stock" ||
+        next === "risk" ||
+        next === "fundamental" ||
+        next === "decision" ||
+        next === "reversals" ||
+        next === "swing" ||
+        next === "assistant"
           ? selectedSymbol || firstRanked || null
           : null;
       syncHash(intelligenceHash(next, symbolForHash));
@@ -78,6 +92,11 @@ export function IntelligencePage({
     },
     [syncHash],
   );
+
+  const syncSelectedSymbol = useCallback((raw: string) => {
+    const next = raw.trim().toUpperCase();
+    if (next) setSelectedSymbol(next);
+  }, []);
 
   const selectRiskSymbol = useCallback(
     (raw: string) => {
@@ -127,6 +146,12 @@ export function IntelligencePage({
       label: "Learning",
       count: data.learning.strategies.length,
     },
+    { value: "fundamental", label: "Fundamental" },
+    { value: "decision", label: "Decision Board" },
+    { value: "reversals", label: "Reversals" },
+    { value: "swing", label: "Swing" },
+    { value: "news", label: "News" },
+    { value: "assistant", label: "Assistant" },
   ];
 
   let body: ReactNode;
@@ -168,8 +193,62 @@ export function IntelligencePage({
         onOpenSymbol={onOpenSymbol}
       />
     );
-  } else {
+  } else if (tab === "learning") {
     body = <LearningTab learning={data.learning} />;
+  } else if (tab === "fundamental") {
+    body = (
+      <FundamentalEnginePanel
+        initialSymbol={selectedSymbol || null}
+        onSelectStock={syncSelectedSymbol}
+        onOpenSymbol={onOpenSymbol}
+        onNavigate={onNavigate}
+      />
+    );
+  } else if (tab === "decision") {
+    body = (
+      <DecisionBoardPanel
+        initialSymbol={selectedSymbol || null}
+        onSelectStock={openStockDetail}
+        onOpenSymbol={onOpenSymbol}
+        onNavigate={onNavigate}
+      />
+    );
+  } else if (tab === "reversals") {
+    body = (
+      <ReversalsPanel
+        initialSymbol={activeSymbol}
+        onSelectStock={syncSelectedSymbol}
+        onOpenSymbol={onOpenSymbol}
+        onNavigate={onNavigate}
+      />
+    );
+  } else if (tab === "swing") {
+    body = (
+      <SwingPanel
+        initialSymbol={activeSymbol}
+        onSelectStock={syncSelectedSymbol}
+        onOpenSymbol={onOpenSymbol}
+        onNavigate={onNavigate}
+      />
+    );
+  } else if (tab === "news") {
+    body = (
+      <NewsPanel
+        initialSymbol={selectedSymbol || null}
+        onSelectStock={openStockDetail}
+        onOpenSymbol={onOpenSymbol}
+        onNavigate={onNavigate}
+      />
+    );
+  } else {
+    body = (
+      <AssistantPanel
+        initialSymbol={activeSymbol}
+        onSelectStock={openStockDetail}
+        onOpenSymbol={onOpenSymbol}
+        onNavigate={onNavigate}
+      />
+    );
   }
 
   return (

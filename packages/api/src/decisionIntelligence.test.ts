@@ -757,6 +757,7 @@ function createMockService() {
   let detailCalls = 0;
   let overviewCalls = 0;
   let fundamentalsCalls = 0;
+  let summaryCalls = 0;
   const service = createDecisionIntelligenceService({
     store,
     providerId: "free-source",
@@ -769,6 +770,12 @@ function createMockService() {
         detailCalls += 1;
         return fakeDetail(symbol);
       },
+      async getSummaries() {
+        summaryCalls += 1;
+        return store
+          .getCompanies("free-source")
+          .map((company) => fakeDetail(company.symbol));
+      },
     },
     fundamentals: {
       async getOverview() {
@@ -780,7 +787,7 @@ function createMockService() {
   return {
     store,
     service,
-    counts: () => ({ detailCalls, overviewCalls, fundamentalsCalls }),
+    counts: () => ({ detailCalls, overviewCalls, fundamentalsCalls, summaryCalls }),
   };
 }
 
@@ -790,9 +797,10 @@ describe("decision intelligence service cache", () => {
     try {
       const first = await fixture.service.getBoard("free-source");
       expect(fixture.counts()).toEqual({
-        detailCalls: 1,
+        detailCalls: 0,
         overviewCalls: 1,
         fundamentalsCalls: 1,
+        summaryCalls: 1,
       });
       expect(first.rows).toHaveLength(1);
       expect(first.rows[0]!.state).toBe("STRONG_BUY_SETUP");
@@ -841,9 +849,10 @@ describe("decision intelligence service cache", () => {
       const second = await fixture.service.getBoard("free-source");
       expect(second).toEqual(first);
       expect(fixture.counts()).toEqual({
-        detailCalls: 1,
+        detailCalls: 0,
         overviewCalls: 1,
         fundamentalsCalls: 1,
+        summaryCalls: 1,
       });
 
       // A store data-version / summary change invalidates the cache.
@@ -855,7 +864,8 @@ describe("decision intelligence service cache", () => {
       expect(third.rows.map((row) => row.symbol).sort()).toEqual(["AAA", "BBB"]);
       expect(fixture.counts().overviewCalls).toBe(2);
       expect(fixture.counts().fundamentalsCalls).toBe(2);
-      expect(fixture.counts().detailCalls).toBe(3);
+      expect(fixture.counts().summaryCalls).toBe(2);
+      expect(fixture.counts().detailCalls).toBe(0);
     } finally {
       fixture.store.close();
     }

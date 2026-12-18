@@ -7,7 +7,24 @@ export const INTELLIGENCE_TABS: Array<{ id: IntelligenceTabId; label: string }> 
   { id: "watchlists", label: "Watchlists" },
   { id: "risk", label: "Risk" },
   { id: "learning", label: "Learning" },
+  { id: "fundamental", label: "Fundamental" },
+  { id: "decision", label: "Decision Board" },
+  { id: "reversals", label: "Reversals" },
+  { id: "swing", label: "Swing" },
+  { id: "news", label: "News" },
+  { id: "assistant", label: "Assistant" },
 ];
+
+/** Tabs whose route may carry a company symbol (`?symbol=`) . */
+const SYMBOL_TABS = new Set<IntelligenceTabId>([
+  "stock",
+  "risk",
+  "fundamental",
+  "decision",
+  "reversals",
+  "swing",
+  "assistant",
+]);
 
 const TAB_IDS = new Set<string>(INTELLIGENCE_TABS.map((item) => item.id));
 
@@ -26,6 +43,26 @@ const TAB_ALIASES: Record<string, IntelligenceTabId> = {
   risks: "risk",
   learning: "learning",
   learn: "learning",
+  fundamental: "fundamental",
+  fundamentals: "fundamental",
+  "fundamental-engine": "fundamental",
+  "fundamental-master-engine": "fundamental",
+  decision: "decision",
+  board: "decision",
+  "decision-board": "decision",
+  scanner: "decision",
+  reversals: "reversals",
+  reversal: "reversals",
+  "reversal-signals": "reversals",
+  "smart-money": "reversals",
+  swing: "swing",
+  "swing-trading": "swing",
+  news: "news",
+  "news-intelligence": "news",
+  "market-intelligence": "news",
+  assistant: "assistant",
+  "ai-assistant": "assistant",
+  "ai-analysis-assistant": "assistant",
 };
 
 export function isIntelligenceTabId(value: string): value is IntelligenceTabId {
@@ -49,7 +86,15 @@ export function parseIntelligenceRoute(route: string): {
   const [pathPart = "", queryPart = ""] = route.split("?");
   const params = new URLSearchParams(queryPart);
   const raw = pathPart.split("/").filter(Boolean);
-  const segments = raw[0] === "intelligence" ? raw.slice(1) : raw;
+  const segments = (raw[0] === "intelligence" ? raw.slice(1) : raw).map(
+    (segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    },
+  );
   const first = segments[0] ?? "";
   const firstLower = first.toLowerCase();
   const aliased = TAB_ALIASES[firstLower];
@@ -63,7 +108,7 @@ export function parseIntelligenceRoute(route: string): {
   }
 
   const second = segments[1];
-  if (tab === "stock" && second) {
+  if (SYMBOL_TABS.has(tab) && second) {
     const candidate = second.trim().toUpperCase();
     if (candidate) symbol = candidate;
   }
@@ -77,11 +122,12 @@ export function intelligenceHash(
   symbol?: string | null,
 ): string {
   if (tab === "overview") return "#/intelligence";
-  if (tab === "stock" && symbol) {
-    return `#/intelligence/stock/${encodeURIComponent(symbol.toUpperCase())}`;
+  const clean = symbol?.trim().toUpperCase() ?? "";
+  if (tab === "stock" && clean) {
+    return `#/intelligence/stock/${encodeURIComponent(clean)}`;
   }
-  if (tab === "risk" && symbol) {
-    return `#/intelligence/risk?symbol=${encodeURIComponent(symbol.toUpperCase())}`;
+  if (SYMBOL_TABS.has(tab) && clean) {
+    return `#/intelligence/${tab}?symbol=${encodeURIComponent(clean)}`;
   }
   return `#/intelligence/${tab}`;
 }
