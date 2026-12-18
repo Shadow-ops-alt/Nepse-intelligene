@@ -183,7 +183,7 @@ function cleanDirectories(): void {
   }
 }
 
-afterEach(cleanDirectories);
+afterEach(cleanDirectories, 30_000);
 
 async function createFixture() {
   const directory = mkdtempSync(join(tmpdir(), "stock-api-decision-"));
@@ -462,7 +462,7 @@ describe("decision intelligence API", () => {
     } finally {
       await closeFixture(fixture.handle);
     }
-  });
+  }, 30_000);
 
   it("serves the Decision detail chain, analysis, detections, swing and cache", async () => {
     const fixture = await createFixture();

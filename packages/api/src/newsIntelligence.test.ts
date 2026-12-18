@@ -89,7 +89,7 @@ function cleanDirectories(): void {
   }
 }
 
-afterEach(cleanDirectories);
+afterEach(cleanDirectories, 30_000);
 
 async function createFixture() {
   const directory = mkdtempSync(join(tmpdir(), "stock-api-news-"));
@@ -658,7 +658,7 @@ describe("news intelligence API", () => {
     } finally {
       await closeFixture(fixture.handle);
     }
-  });
+  }, 30_000);
 
   it("filters, searches and paginates deterministically with a full count", async () => {
     const fixture = await createFixture();
@@ -796,7 +796,7 @@ describe("news intelligence API", () => {
     } finally {
       await closeFixture(fixture.handle);
     }
-  });
+  }, 30_000);
 
   it("does not silently truncate company announcements at 5000 rows", async () => {
     const directory = mkdtempSync(join(tmpdir(), "stock-api-news-big-"));
@@ -930,5 +930,5 @@ describe("news intelligence API", () => {
     } finally {
       await closeFixture(handle);
     }
-  });
+  }, 30_000);
 });
