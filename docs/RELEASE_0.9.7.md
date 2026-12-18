@@ -186,3 +186,11 @@ action outside this app.
   predictions, fair-value guarantees or targets.
 - No trained news sentiment model, no real order execution; every order
   requires the user's manual confirmation outside the app.
+
+## Downloads
+
+| Asset | Size | SHA-256 |
+|---|---:|---|
+| `NEPSE-Terminal-0.9.7-x64-setup.exe` | 143,751,237 B | `7ffd9a82a09233b580d3ac4ad4bf7d82873b882b1bb07a6b3a7123b389548175` |
+| `NEPSE-Terminal-0.9.7-standalone.apk` | 12,244,279 B | `a3c154f91fc92791f492b6e5baa28e077f407a72d85583af1ea0da43a0efc543` |
+| `NEPSE-Terminal-0.9.7-mobile-pack.zip` | 11,433,168 B | `be6d740881a465b69f337a8989300a8c694bdb2a43cc50292c930264e5ec9597` |
